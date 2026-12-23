@@ -53,7 +53,7 @@ Every tool that changes applications or policies follows the same rules:
 | **Explicit org for anything but the default** | Writes go to `THREATLOCKER_ORG_ID` unless `organization_id` is given. Write tools do not accept `override_organization_id`; there is no silent fallback to another org. |
 | **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. |
 | **Read-modify-write** | `policy_update` / `policy_set_order` read the policy first and resend every existing setting (the API resets omitted fields); `application_update` reads the app so an omitted description is preserved. The dry run shows exactly what was carried over. |
-| **Local audit log** | Each executed write appends a JSON line (timestamp, tool, org, target id, method, path, outcome) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). API keys, headers and request bodies are never written. |
+| **Local audit log** | Each write that was sent appends a JSON line (timestamp, tool, org, target id, method, path, outcome, detail) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). Outcome `unknown` means the change may have been applied: check the portal. `detail` is a short label, which can include an object name, or the API's short error text. Headers and whole request bodies are not stored and the API key is redacted. If the file cannot be written, the server logs a warning and the write still goes out. |
 
 A rule for `application_insert` / `application_update` is a list of conditions, mirroring the portal: `full_path`, `process_path`, `created_by` and `cert` can be combined; `hash` (ThreatLocker hash) and `sha256` are standalone. Exercise new write tools against a throwaway application in a non-production org first.
 
@@ -89,7 +89,7 @@ export THREATLOCKER_BASE_URL="https://portalapi.h.threatlocker.com"
 | `THREATLOCKER_ORG_ID` | ✅ | — | Default organization GUID. Find it in the portal URL after switching into the target org. |
 | `THREATLOCKER_BASE_URL` | ✅ | — | Portal API base URL. Use the same subdomain letter shown in your portal (`.h.`, `.g.`, `.e.`, etc.) — e.g. `https://portalapi.h.threatlocker.com` |
 | `THREATLOCKER_TIMEOUT` | — | `30` | Per-request timeout in seconds |
-| `THREATLOCKER_AUDIT_LOG` | — | `~/.threatlocker-mcp/audit.jsonl` | JSON-lines audit file for every executed application / policy write |
+| `THREATLOCKER_AUDIT_LOG` | — | `~/.threatlocker-mcp/audit.jsonl` | JSON-lines audit file for writes that were sent |
 | `LOG_LEVEL` | — | `INFO` | Logging verbosity: `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `MCP_HTTP_HOST` | — | `127.0.0.1` | Bind host for the HTTP transport |
 | `MCP_HTTP_PORT` | — | `8765` | Bind port for the HTTP transport |

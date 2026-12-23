@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Application and policy writes are refused when the object the API returns belongs to a different organization than the one targeted. Pass its `organization_id` explicitly.
 - Every tool now carries MCP `readOnlyHint` / `destructiveHint` annotations, so clients can tell reads from writes.
 - A write is no longer resent after a network error or a 5xx response, because it may already have been applied; the error says so. Reads are still retried, and so is a write turned away with 429.
+- The API key is redacted from error text in tool output and in the audit log. The audit log keeps an API error message only when it is text, and long target ids and labels are cut.
+- A redirect answer to a write is now an error instead of a success. Redirects, 5xx responses and network errors are audited as `unknown`, not `error`, because the change may have been applied.
 
 ### CI
 - GitHub Actions are pinned to full commit SHAs, the build backend is pinned, and CI installs from a committed `uv.lock`.

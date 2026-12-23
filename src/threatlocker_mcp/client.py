@@ -51,6 +51,19 @@ def _parse_retry_after(header_value: str | None) -> float | None:
     return max(0.0, delta)
 
 
+def redact(text: str, api_key: str) -> str:
+    """Remove the API key, which an error message can echo back."""
+    return text.replace(api_key, "[redacted]")
+
+
+def api_message(body: Any) -> str | None:
+    """The API's own short error text, if it sent one as text."""
+    if not isinstance(body, dict):
+        return None
+    texts = (body.get(key) for key in ("message", "error"))
+    return next((t for t in texts if isinstance(t, str) and t), None)
+
+
 class ThreatLockerAPIError(RuntimeError):
     """Raised when the ThreatLocker API returns a non-2xx response."""
 
@@ -178,8 +191,14 @@ class ThreatLockerClient:
             except httpx.HTTPError as e:
                 if is_write or attempt == _MAX_RETRIES - 1:
                     note = _WRITE_UNCERTAIN if is_write else ""
-                    raise ThreatLockerAPIError(0, f"{note}Network error: {e}") from e
-                logger.warning("Network error on attempt %d: %s", attempt + 1, e)
+                    raise ThreatLockerAPIError(
+                        0, redact(f"{note}Network error: {e}", self._config.api_key)
+                    ) from e
+                logger.warning(
+                    "Network error on attempt %d: %s",
+                    attempt + 1,
+                    redact(str(e), self._config.api_key),
+                )
                 # Exponential backoff with full jitter (AWS-style): pick uniformly
                 # from [0, base * 2^attempt] to spread out concurrent retriers.
                 next_backoff = random.uniform(0, 2**attempt)
@@ -197,18 +216,15 @@ class ThreatLockerClient:
                     next_backoff = random.uniform(0, 2**attempt)
                 continue
 
-            if response.status_code >= 400:
+            # Redirects are not followed, so a redirected write did not reach its endpoint as sent.
+            if response.status_code >= 400 or (is_write and response.status_code >= 300):
                 body: Any
                 try:
                     body = response.json()
                 except ValueError:
                     body = response.text
-                message = (
-                    body.get("message") or body.get("error") or str(body)
-                    if isinstance(body, dict)
-                    else str(body)
-                )
-                if is_write and response.status_code >= 500:
+                message = redact(api_message(body) or str(body), self._config.api_key)
+                if is_write and not 400 <= response.status_code < 500:
                     message = _WRITE_UNCERTAIN + message
                 raise ThreatLockerAPIError(response.status_code, message, body)
 

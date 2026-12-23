@@ -12,8 +12,11 @@ three rules apply everywhere:
 3. Destructive operations (deploy, delete, remove) additionally require
    ``confirm=True`` when ``dry_run=False``.
 
-Every executed write is appended to a local JSON-lines audit file. The audit
-record never contains headers, the API key, or request bodies.
+Every write that was sent is appended to a local JSON-lines audit file. A line
+holds ids, a short label (which can include an object name) and, on failure, the
+API's short error text, with the API key redacted. Headers and whole request bodies
+are not stored. If the file cannot be written, a warning is logged and the write
+still goes out.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .client import ThreatLockerAPIError, get_client
+from .client import ThreatLockerAPIError, api_message, get_client, redact
 from .config import get_config
 
 logger = logging.getLogger(__name__)
@@ -125,17 +128,22 @@ def record_audit(
     detail: str | None = None,
 ) -> None:
     """Append one audit line. Failures to write the audit file are logged, never raised."""
+
+    def clean(text: str, limit: int) -> str:
+        text = redact(text, get_config().api_key)
+        return text if len(text) <= limit else text[:limit] + "..."
+
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "tool": tool,
         "organization_id": organization_id,
         "method": method,
         "path": path,
-        "target_id": target_id,
+        "target_id": None if target_id is None else clean(target_id, 2000),
         "outcome": outcome,
     }
     if detail:
-        record["detail"] = detail
+        record["detail"] = clean(detail, 300)
     try:
         log_path = audit_log_path()
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -160,12 +168,8 @@ def dry_run_result(plan: WritePlan) -> dict[str, Any]:
 
 def _error_detail(e: ThreatLockerAPIError) -> str:
     """Status plus the vendor's short message; a raw body may echo the request, so it is dropped."""
-    has_message = e.body is None or (
-        isinstance(e.body, dict) and (e.body.get("message") or e.body.get("error"))
-    )
-    return (
-        f"HTTP {e.status_code}: {str(e.message)[:200]}" if has_message else f"HTTP {e.status_code}"
-    )
+    has_message = e.body is None or api_message(e.body)
+    return f"HTTP {e.status_code}: {e.message[:200]}" if has_message else f"HTTP {e.status_code}"
 
 
 async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
@@ -187,7 +191,8 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
             method=request.method,
             path=request.path,
             target_id=request.target_id,
-            outcome="error",
+            # Only a 4xx says the API turned the write down; after anything else it may have landed.
+            outcome="error" if 400 <= e.status_code < 500 else "unknown",
             detail=_error_detail(e),
         )
         raise

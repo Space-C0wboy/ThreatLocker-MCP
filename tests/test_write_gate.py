@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 
@@ -100,6 +101,91 @@ async def test_audit_detail_does_not_store_echoed_bodies(mcp, httpx_mock, tmp_pa
     [line] = audit(tmp_path)
     assert line["detail"].startswith("HTTP 400") and kept in line["detail"]
     assert "SENT-BODY" not in line["detail"] and len(line["detail"]) < 250
+
+
+KEY = "test-key"
+
+
+@pytest.mark.parametrize("body", [{"message": {"sent": "SENT-BODY"}}, {"error": ["SENT-BODY"]}])
+@pytest.mark.parametrize("status", [400, 500])
+async def test_audit_ignores_error_fields_that_are_not_text(
+    mcp, httpx_mock, tmp_path, body, status
+):
+    httpx_mock.add_response(url=POLICY_INSERT_URL, status_code=status, json=body)
+    with pytest.raises(ToolError, match=f"HTTP {status}"):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    [line] = audit(tmp_path)
+    assert line["detail"] == f"HTTP {status}"
+
+
+@pytest.mark.parametrize("failure", ["message", "long message", "text", "network"])
+async def test_api_key_is_redacted_from_audit_and_tool_output(mcp, httpx_mock, tmp_path, failure):
+    if failure == "network":
+        httpx_mock.add_exception(httpx.ConnectError(f"bad {KEY}"), is_reusable=True)
+    elif failure == "text":
+        httpx_mock.add_response(status_code=401, text=f"bad {KEY}", is_reusable=True)
+    else:  # long message: the 200 character cut must not leave half a key behind
+        padding = "x" * 196 if failure == "long message" else "bad "
+        httpx_mock.add_response(status_code=401, json={"message": padding + KEY}, is_reusable=True)
+    with pytest.raises(ToolError) as err:
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    assert KEY not in str(err.value) and "[redacted]" in str(err.value)
+    assert KEY[:4] not in json.dumps(audit(tmp_path))
+    if failure == "text":
+        with pytest.raises(ToolError) as err:  # reads share the same error text
+            await mcp.call_tool("list_organizations", {})
+        assert KEY not in str(err.value)
+
+
+async def test_audit_target_and_label_are_redacted_and_short(mcp, httpx_mock, tmp_path):
+    httpx_mock.add_response(json={"ok": True}, is_reusable=True)
+    args = {"computer_id": KEY + "x" * 5000, "computer_name": "n" * 5000}
+    await mcp.call_tool("policies_deploy", {**args, "dry_run": False, "confirm": True})
+    [line] = audit(tmp_path)
+    assert KEY not in json.dumps(line)
+    assert len(line["target_id"]) < 2100 and len(line["detail"]) < 310
+
+
+async def test_redirected_write_is_an_error_and_not_confirmed(mcp, httpx_mock, tmp_path):
+    httpx_mock.add_response(url=POLICY_INSERT_URL, status_code=302, headers={"location": "/login"})
+    with pytest.raises(ToolError, match="may already have been applied"):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    [line] = audit(tmp_path)
+    assert line["outcome"] == "unknown" and line["detail"].startswith("HTTP 302")
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"), [(400, "error"), (503, "unknown"), ("network", "unknown")]
+)
+async def test_audit_outcome_says_whether_the_write_may_have_landed(
+    mcp, httpx_mock, tmp_path, status, outcome
+):
+    if status == "network":
+        httpx_mock.add_exception(httpx.ReadTimeout("late"))
+    else:
+        httpx_mock.add_response(status_code=status)
+    with pytest.raises(ToolError):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    assert [x["outcome"] for x in audit(tmp_path)] == [outcome]
+
+
+async def test_cancelled_write_is_audited(mcp, httpx_mock, tmp_path):
+    started = asyncio.Event()
+
+    async def hang(_request):
+        started.set()
+        await asyncio.Event().wait()
+
+    httpx_mock.add_callback(hang)
+    call = asyncio.create_task(
+        build_server().call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    )
+    await started.wait()
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    [line] = audit(tmp_path)
+    assert line["outcome"] == "unknown" and "CancelledError" in line["detail"]
 
 
 # --- API key --------------------------------------------------------------------
