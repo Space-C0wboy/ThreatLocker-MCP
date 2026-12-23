@@ -254,7 +254,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="computer_update_to_finish_maintenance_mode",
-        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `maintenanceEndDate` or `monitorOnlyDateTime` is in the future or unreadable.",
+        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `maintenanceEndDate` or `monitorOnlyDateTime` is in the future, unreadable or recent without a time zone.",
         annotations=DESTRUCTIVE,
     )
     async def computer_update_to_finish_maintenance_mode(

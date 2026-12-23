@@ -519,7 +519,7 @@ FINISH, END, RESCAN = (
         (FINISH, {"monitorOnlyDateTime": from_now(hours=1).isoformat()}),
         (FINISH, {"MaintenanceEndDate": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": from_now(hours=1).isoformat()}),
-        (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S")}),  # read as UTC
+        (END, {"endDateTime": from_now(hours=-11).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
         (END, {"endDateTime": "tomorrow"}),
         (END, {"endDateTime": ""}),
@@ -544,6 +544,7 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
         (FINISH, {"computerId": "c", "maintenanceEndDate": from_now(hours=-1).isoformat()}),
         (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"endDateTime": from_now(hours=-13).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"startDateTime": from_now(hours=1).isoformat()}),
     ],
 )
@@ -664,6 +665,9 @@ async def test_move_shows_its_destination(mcp, httpx_mock, tmp_path, status):
         {"targetOrganizationId": None},
         {"targetOrganizationId": " "},
         {"targetOrganizationId": UNSET_ORG},
+        {"targetOrganizationId": f"{{{UNSET_ORG}}}"},
+        {"targetOrganizationId": UNSET_ORG.replace("-", "")},
+        {"targetOrganizationId": "Acme"},
         {"TargetOrganizationId": UNSET_ORG},
         {"targetOrganizationId": OTHER_ORG, "TargetOrganizationId": UNSET_ORG},
     ],
@@ -688,6 +692,28 @@ async def test_body_org_ids_match_whatever_their_case_or_padding(mcp):
     args = {"body": body, "organization_id": LETTER_ORG}
     dry = await mcp.call_tool("tag_update", args)
     assert "other_organizations" not in dry.structured_content["requests"][0]
+
+
+async def test_target_org_is_not_listed_as_another_whatever_its_spelling(mcp):
+    spellings = [LETTER_ORG.upper(), f"{{{LETTER_ORG}}}", LETTER_ORG.replace("-", "")]
+    args = {"body": {"organizationIds": [*spellings, OTHER_ORG]}, "organization_id": LETTER_ORG}
+    dry = await mcp.call_tool("approval_request_permit_application", args)
+    request = dry.structured_content["requests"][0]
+    assert request["other_organizations"] == {"organizationIds": [OTHER_ORG]}
+
+
+async def test_unset_org_in_a_body_is_ignored_in_every_spelling(mcp):
+    body = {"tagId": "t", "organizationId": f"{{{UNSET_ORG}}}"}
+    dry = await mcp.call_tool("tag_update", {"body": body})
+    assert "other_organizations" not in dry.structured_content["requests"][0]
+
+
+async def test_key_in_an_organization_field_is_never_half_stored(mcp, httpx_mock, tmp_path):
+    httpx_mock.add_response(json={"ok": True})
+    body = {"tagId": "t", "ownerOrganizationId": "x" * 60 + KEY}
+    await mcp.call_tool("tag_update", {"body": body, "dry_run": False})
+    [line] = audit(tmp_path)
+    assert KEY[:4] not in json.dumps(line["other_organizations"])
 
 
 async def test_audit_target_skips_ids_that_are_not_scalars(mcp):

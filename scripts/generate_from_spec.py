@@ -390,11 +390,11 @@ CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
     (
         "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
         "post",
-    ): "`maintenanceEndDate` or `monitorOnlyDateTime` is in the future or unreadable",
+    ): "`maintenanceEndDate` or `monitorOnlyDateTime` is in the future, unreadable or recent without a time zone",
     (
         "/portalapi/MaintenanceMode/MaintenanceModeEndById",
         "patch",
-    ): "`endDateTime` is in the future or unreadable",
+    ): "`endDateTime` is in the future, unreadable or recent without a time zone",
 }
 
 

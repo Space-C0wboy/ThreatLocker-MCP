@@ -110,7 +110,10 @@ class WritePlan:
         for path, org in _body_orgs(request.json):
             if path.lower() in _ACTING_ORG_FIELDS:
                 require_same_org(f"request body ({path})", org, self.organization_id)
-            elif org.lower() != self.organization_id.lower() or path == "targetOrganizationId":
+            elif (
+                _org_key(org) != _org_key(self.organization_id)
+                or path.lower() == "targetorganizationid"
+            ):
                 seen = request.other_organizations.setdefault(path, [])
                 if org not in seen:
                     seen.append(org)
@@ -127,7 +130,7 @@ def _body_orgs(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
         for key, value in node.items():
             yield from _body_orgs(value, f"{path}.{key}" if path else key)
     elif node and path.lower().endswith(("organizationid", "organizationids")):
-        org = str(node).strip()[:64]
+        org = redact(str(node), get_config().api_key).strip()[:64]
         if _org_key(org) != _UNSET_ORG:
             yield path, org
 
@@ -209,11 +212,13 @@ def target_ids(body: Any) -> str | None:
 
 
 def require_move_target(body: dict[str, Any]) -> None:
-    """Block a computer move that names no destination organization, or an all-zero one."""
+    """Block a computer move unless its destination organization is a GUID that is not zero."""
     targets = [v for k, v in body.items() if k.lower() == "targetorganizationid"] or [None]
-    if not all(str(target or "").strip(" {}-0") for target in targets):
+    keys = [_org_key(target) for target in targets]
+    if not all(isinstance(key, uuid.UUID) and key != _UNSET_ORG for key in keys):
         raise WriteBlocked(
-            "targetOrganizationId is missing or all zeros, so the move has no destination. "
+            "targetOrganizationId is missing, all zeros or not a GUID, so the move has no "
+            "usable destination. "
             "Nothing was sent."
         )
 
@@ -223,16 +228,20 @@ _CLOCK_SKEW = timedelta(minutes=5)
 
 
 def _is_past(value: Any) -> bool:
-    """Whether an ISO date is not later than now (UTC if it names no zone). Unreadable: False."""
+    """Whether an ISO date is not later than now. Unreadable: False.
+
+    A date without a zone counts only once it is past in every zone, up to 12 hours behind UTC.
+    """
     if not re.match(r"\d{4}-\d\d-\d\d", str(value)):  # pydantic also reads plain numbers
         return False
     try:
         when = TypeAdapter(datetime).validate_python(value)
     except ValidationError:
         return False
+    now = datetime.now(timezone.utc)
     if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return when <= datetime.now(timezone.utc) + _CLOCK_SKEW
+        return when.replace(tzinfo=timezone.utc) < now - timedelta(hours=12)
+    return when <= now + _CLOCK_SKEW
 
 
 def may_lower_protection(body: dict[str, Any]) -> bool:

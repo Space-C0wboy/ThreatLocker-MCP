@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (breaking)
 - The 16 generated write tools (computer, approval request, maintenance mode, tag) now have the same safety gate as the application and policy tools. `dry_run` defaults to true, so **existing calls return a preview and change nothing until `dry_run=false` is passed**. Disabling protection, changing maintenance mode, moving a computer to another organization and permitting a request also need `confirm=true`. Executed calls are written to the audit log and return the write result wrapper (`results[].response`) instead of the bare API response. These tools no longer accept `override_organization_id`.
-- `computer_update_baseline_rescan` with `enableLearning`, and `computer_update_to_finish_maintenance_mode` / `maintenance_mode_end_by_id` with a future or unreadable end date, also need `confirm=true`: the API might start learning or extend the window.
+- `computer_update_baseline_rescan` with `enableLearning`, and `computer_update_to_finish_maintenance_mode` / `maintenance_mode_end_by_id` with an end date that is in the future, unreadable, or without a time zone and not more than 12 hours past, also need `confirm=true`: the API might start learning or extend the window.
 
 ### Security
 - `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A redirect answer is now an error instead of a success. For writes, redirects, 5xx responses and network errors are audited as `unknown`, not `error`, because the change may have been applied.
 - An application or policy the API returns with an all-zero organization id, in any GUID spelling, is treated as having none, and the result warns that it may be global.
 - A write is refused when its body names a different organization as the one being changed. Other organization ids in the body, such as the destination of a computer move, are shown as `other_organizations` in the dry run and the audit log.
-- `computer_move_to_other_organization` is refused when `targetOrganizationId` is missing or all zeros.
+- `computer_move_to_other_organization` is refused when `targetOrganizationId` is missing, all zeros or not a GUID.
 
 ### CI
 - GitHub Actions are pinned to full commit SHAs, the build backend is pinned, and CI installs from a committed `uv.lock`.

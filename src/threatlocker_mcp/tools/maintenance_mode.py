@@ -87,7 +87,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="maintenance_mode_end_by_id",
-        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `endDateTime` is in the future or unreadable.",
+        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `endDateTime` is in the future, unreadable or recent without a time zone.",
         annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_end_by_id(
