@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
+- Audit log: a write that was sent but got an unreadable response (or was cancelled) is now recorded with outcome `unknown` instead of leaving no line. Failed writes store the HTTP status and at most 200 characters of the API message, never the raw response body.
 
 ## [0.3.0] - 2026-11-22
 

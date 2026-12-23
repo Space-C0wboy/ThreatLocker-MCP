@@ -65,3 +65,36 @@ async def test_extra_fields_still_accepts_documented_fields(mcp):
     result = await mcp.call_tool("policy_insert", {**NEW_POLICY, "extra_fields": extra})
     body = result.structured_content["requests"][0]["json"]
     assert body["monitorMode"] == 1 and body["allUserGroups"] is False
+
+
+# --- audit log ------------------------------------------------------------------
+
+
+async def test_sent_write_is_audited_when_the_response_cannot_be_read(mcp, httpx_mock, tmp_path):
+    httpx_mock.add_response(
+        url=POLICY_INSERT_URL, content=b"<html>", headers={"content-type": "application/json"}
+    )
+    with pytest.raises(ToolError):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    assert len(httpx_mock.get_requests()) == 1
+    [line] = audit(tmp_path)
+    assert line["outcome"] == "unknown" and line["tool"] == "policy_insert"
+
+
+@pytest.mark.parametrize(
+    ("payload", "kept"),
+    [
+        (
+            {"title": "Bad", "request": {"name": "SENT-BODY"}},
+            "",
+        ),  # no message: whole body was logged
+        ({"message": "Name taken. " + "x" * 500 + "SENT-BODY"}, "Name taken."),
+    ],
+)
+async def test_audit_detail_does_not_store_echoed_bodies(mcp, httpx_mock, tmp_path, payload, kept):
+    httpx_mock.add_response(url=POLICY_INSERT_URL, status_code=400, json=payload)
+    with pytest.raises(ToolError):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    [line] = audit(tmp_path)
+    assert line["detail"].startswith("HTTP 400") and kept in line["detail"]
+    assert "SENT-BODY" not in line["detail"] and len(line["detail"]) < 250

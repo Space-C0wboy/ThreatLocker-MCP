@@ -149,6 +149,16 @@ def dry_run_result(plan: WritePlan) -> dict[str, Any]:
     }
 
 
+def _error_detail(e: ThreatLockerAPIError) -> str:
+    """Status plus the vendor's short message; a raw body may echo the request, so it is dropped."""
+    has_message = e.body is None or (
+        isinstance(e.body, dict) and (e.body.get("message") or e.body.get("error"))
+    )
+    return (
+        f"HTTP {e.status_code}: {str(e.message)[:200]}" if has_message else f"HTTP {e.status_code}"
+    )
+
+
 async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
     """Send a single planned request and audit the outcome."""
     client = await get_client()
@@ -168,7 +178,18 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
             path=request.path,
             target_id=request.target_id,
             outcome="error",
-            detail=f"HTTP {e.status_code}: {e.message}",
+            detail=_error_detail(e),
+        )
+        raise
+    except BaseException as e:  # unreadable response or cancelled call: the write may have landed
+        record_audit(
+            tool=plan.tool,
+            organization_id=plan.organization_id,
+            method=request.method,
+            path=request.path,
+            target_id=request.target_id,
+            outcome="unknown",
+            detail=f"No usable response ({type(e).__name__}); the change may have been applied",
         )
         raise
     record_audit(
