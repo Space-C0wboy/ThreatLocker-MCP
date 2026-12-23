@@ -16,6 +16,7 @@ from ..write_safety import (
     PlannedRequest,
     WritePlan,
     execute_plan,
+    may_lower_protection,
     require_confirmation,
     resolve_target_org,
     target_ids,
@@ -223,15 +224,18 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="computer_update_baseline_rescan",
-        description="Update Baseline Rescan Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        description="Update Baseline Rescan Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `enableLearning` is true.",
         annotations=DESTRUCTIVE,
     )
     async def computer_update_baseline_rescan(
         body: Annotated[models.ComputerRescanBaselineDto, Field(description="Request body.")],
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
+        if may_lower_protection(body_json):
+            require_confirmation(dry_run, confirm, "computer_update_baseline_rescan")
         plan = WritePlan(
             tool="computer_update_baseline_rescan",
             organization_id=resolve_target_org(organization_id),
@@ -248,8 +252,8 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="computer_update_to_finish_maintenance_mode",
-        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
-        annotations=WRITES,
+        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `maintenanceEndDate` or `monitorOnlyDateTime` is in the future or unreadable.",
+        annotations=DESTRUCTIVE,
     )
     async def computer_update_to_finish_maintenance_mode(
         body: Annotated[
@@ -257,8 +261,11 @@ def register(mcp: FastMCP) -> None:
         ],
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
+        if may_lower_protection(body_json):
+            require_confirmation(dry_run, confirm, "computer_update_to_finish_maintenance_mode")
         plan = WritePlan(
             tool="computer_update_to_finish_maintenance_mode",
             organization_id=resolve_target_org(organization_id),

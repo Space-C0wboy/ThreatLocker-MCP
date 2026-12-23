@@ -15,6 +15,8 @@ is not listed as read-only lacks the gate. The same three rules apply everywhere
 3. Deploying, deleting, removing rules, approving requests, disabling protection,
    starting or extending maintenance mode and moving a computer to another
    organization additionally require ``confirm=True`` when ``dry_run=False``.
+   Ending maintenance and rescanning need it only for some bodies, see
+   ``may_lower_protection``.
 
 Every write that was sent is appended to a local JSON-lines audit file. A line
 holds ids, a short label (which can include an object name) and, on failure, the
@@ -28,12 +30,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
 
 from .client import ThreatLockerAPIError, api_message, get_client, redact
 from .config import get_config
@@ -200,6 +205,35 @@ def target_ids(body: Any) -> str | None:
 
     collect(body)
     return ",".join(dict.fromkeys(found)) or None
+
+
+_END_DATES = ("enddatetime", "maintenanceenddate", "monitoronlydatetime")
+_CLOCK_SKEW = timedelta(minutes=5)
+
+
+def _is_past(value: Any) -> bool:
+    """Whether an ISO date is not later than now (UTC if it names no zone). Unreadable: False."""
+    if not re.match(r"\d{4}-\d\d-\d\d", str(value)):  # pydantic also reads plain numbers
+        return False
+    try:
+        when = TypeAdapter(datetime).validate_python(value)
+    except ValidationError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when <= datetime.now(timezone.utc) + _CLOCK_SKEW
+
+
+def may_lower_protection(body: dict[str, Any]) -> bool:
+    """Whether a request to end maintenance or rescan could start learning or extend a window.
+
+    How the API treats these values is unknown, so anything not clearly harmless counts.
+    """
+    return any(
+        bool(value) if key.lower() == "enablelearning" else not _is_past(value)
+        for key, value in body.items()
+        if key.lower() in ("enablelearning", *_END_DATES)
+    )
 
 
 def audit_log_path() -> Path:

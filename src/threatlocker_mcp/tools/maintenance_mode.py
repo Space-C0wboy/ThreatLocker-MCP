@@ -16,11 +16,12 @@ from ..write_safety import (
     PlannedRequest,
     WritePlan,
     execute_plan,
+    may_lower_protection,
     require_confirmation,
     resolve_target_org,
     target_ids,
 )
-from ._params import DESTRUCTIVE, READ_ONLY, WRITES, Confirm, DryRun, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, WriteOrgId
 
 
 def register(mcp: FastMCP) -> None:
@@ -86,15 +87,18 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="maintenance_mode_end_by_id",
-        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
-        annotations=WRITES,
+        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `endDateTime` is in the future or unreadable.",
+        annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_end_by_id(
         body: Annotated[models.MaintenanceModeEndDto, Field(description="Request body.")],
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
+        if may_lower_protection(body_json):
+            require_confirmation(dry_run, confirm, "maintenance_mode_end_by_id")
         plan = WritePlan(
             tool="maintenance_mode_end_by_id", organization_id=resolve_target_org(organization_id)
         )

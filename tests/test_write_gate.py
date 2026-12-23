@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -390,8 +391,6 @@ READ_ONLY_TOOLS = {
 NON_DESTRUCTIVE_WRITES = {
     "approval_request_update_for_take_ownership",
     "computer_enable_protection",
-    "computer_update_to_finish_maintenance_mode",
-    "maintenance_mode_end_by_id",
 }
 
 
@@ -472,13 +471,18 @@ NEEDS_CONFIRM = {
     "policies_deploy",
     "policy_delete",
 }
+MAY_NEED_CONFIRM = {
+    "computer_update_baseline_rescan",
+    "computer_update_to_finish_maintenance_mode",
+    "maintenance_mode_end_by_id",
+}
 GENERATED_WRITES = sorted(
     NON_DESTRUCTIVE_WRITES
+    | MAY_NEED_CONFIRM
     | {n for n in NEEDS_CONFIRM if n.startswith(("approval_", "computer_", "maintenance_"))}
     | {
         "approval_request_update_for_ignore",
         "approval_request_update_for_reject",
-        "computer_update_baseline_rescan",
         "computer_update_for_edit",
         "tag_update",
     }
@@ -491,7 +495,60 @@ async def test_every_tool_not_listed_read_only_has_the_gate(mcp):
     assert sorted(n for n, p in writes.items() if "dry_run" not in p) == []
     assert all(p["dry_run"]["default"] is True for p in writes.values())
     assert sorted(n for n, p in writes.items() if "override_organization_id" in p) == []
-    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM
+    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM | MAY_NEED_CONFIRM
+
+
+def from_now(**delta) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(**delta)
+
+
+FINISH, END, RESCAN = (
+    "computer_update_to_finish_maintenance_mode",
+    "maintenance_mode_end_by_id",
+    "computer_update_baseline_rescan",
+)
+
+
+@pytest.mark.parametrize(
+    ("tool", "body"),
+    [
+        (RESCAN, {"enableLearning": True}),
+        (RESCAN, {"EnableLearning": True}),  # API ignores key case
+        (FINISH, {"maintenanceEndDate": from_now(hours=1).isoformat()}),
+        (FINISH, {"monitorOnlyDateTime": from_now(hours=1).isoformat()}),
+        (FINISH, {"MaintenanceEndDate": from_now(hours=1).isoformat()}),
+        (END, {"endDateTime": from_now(hours=1).isoformat()}),
+        (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S")}),  # read as UTC
+        (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"endDateTime": "tomorrow"}),
+        (END, {"endDateTime": ""}),
+        (END, {"endDateTime": "20990101"}),  # not a Unix time
+    ],
+)
+async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
+    mcp, httpx_mock, tool, body
+):
+    await mcp.call_tool(tool, {"body": body})
+    with pytest.raises(ToolError, match="confirm=true"):
+        await mcp.call_tool(tool, {"body": body, "dry_run": False})
+    assert httpx_mock.get_requests() == []
+    httpx_mock.add_response(json={"ok": True})
+    await mcp.call_tool(tool, {"body": body, "dry_run": False, "confirm": True})
+
+
+@pytest.mark.parametrize(
+    ("tool", "body"),
+    [
+        (RESCAN, {"enableLearning": False}),
+        (FINISH, {"computerId": "c", "maintenanceEndDate": from_now(hours=-1).isoformat()}),
+        (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
+        (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"startDateTime": from_now(hours=1).isoformat()}),
+    ],
+)
+async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body):
+    httpx_mock.add_response(json={"ok": True})
+    await mcp.call_tool(tool, {"body": body, "dry_run": False})
 
 
 @pytest.mark.parametrize("tool", GENERATED_WRITES)

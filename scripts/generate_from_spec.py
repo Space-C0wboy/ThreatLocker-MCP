@@ -352,14 +352,14 @@ WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
     ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "DESTRUCTIVE",
-    ("/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode", "post"): "WRITES",
+    ("/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode", "post"): "DESTRUCTIVE",
     ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"): "DESTRUCTIVE",
     ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForReject", "post"): "DESTRUCTIVE",
     ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForIgnore", "post"): "DESTRUCTIVE",
     ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForTakeOwnership", "post"): "WRITES",
     ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"): "DESTRUCTIVE",
     ("/portalapi/MaintenanceMode/MaintenanceModeInsert", "post"): "DESTRUCTIVE",
-    ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch"): "WRITES",
+    ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch"): "DESTRUCTIVE",
     (
         "/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate",
         "post",
@@ -381,6 +381,21 @@ CONFIRM_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
         ("/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate", "post"),
     }
 )
+
+
+# Write endpoints that need confirm=true only for some bodies (write_safety.may_lower_protection),
+# with the condition as the tool description states it.
+CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
+    ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "`enableLearning` is true",
+    (
+        "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
+        "post",
+    ): "`maintenanceEndDate` or `monitorOnlyDateTime` is in the future or unreadable",
+    (
+        "/portalapi/MaintenanceMode/MaintenanceModeEndById",
+        "patch",
+    ): "`endDateTime` is in the future or unreadable",
+}
 
 
 CHOSEN_ENDPOINTS: list[tuple[str, str]] = [
@@ -783,7 +798,7 @@ def generate_tools_module(
         lines.append("from .. import models")
     lines += [
         "from ..client import get_client",
-        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, require_confirmation, resolve_target_org, target_ids",
+        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, may_lower_protection, require_confirmation, resolve_target_org, target_ids",
         f"from ._params import Confirm, DryRun, WriteOrgId, {', '.join(sorted(annotations))}",
         "",
         "",
@@ -900,6 +915,14 @@ def generate_tools_module(
                 args.append("        confirm: Confirm = False")
                 gate_note += " Executing also requires `confirm=true`."
                 confirm_line = f"        require_confirmation(dry_run, confirm, {func_name!r})\n"
+            confirm_if_line = ""
+            if condition := CONFIRM_IF_ENDPOINTS.get((path, method)):
+                args.append("        confirm: Confirm = False")
+                gate_note += f" Executing also requires `confirm=true` when {condition}."
+                confirm_if_line = (
+                    "        if may_lower_protection(body_json):\n"
+                    f"            require_confirmation(dry_run, confirm, {func_name!r})\n"
+                )
             exclude_none = (path, method) not in SEND_FULL_BODY_OVERRIDES
             description = first_line[: 3999 - len(gate_note)].rstrip(".") + "." + gate_note
             lines.append(
@@ -907,6 +930,7 @@ def generate_tools_module(
                 f"    async def {func_name}(\n" + ",\n".join(args) + ",\n    ) -> Any:\n"
                 f"{confirm_line}"
                 f"        body_json = body.model_dump(by_alias=True, exclude_none={exclude_none})\n"
+                f"{confirm_if_line}"
                 f'        plan = WritePlan(tool="{func_name}", organization_id=resolve_target_org(organization_id))\n'
                 f'        plan.add(PlannedRequest("{method.upper()}", "{path}", json=body_json, target_id=target_ids(body_json)))\n'
                 "        return await execute_plan(plan, dry_run=dry_run)\n\n"
