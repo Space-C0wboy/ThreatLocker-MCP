@@ -19,6 +19,7 @@ from threatlocker_mcp.server import build_server, main
 BASE = "https://api.example.test"
 ORG = "11111111-1111-1111-1111-111111111111"
 OTHER_ORG = "22222222-2222-2222-2222-222222222222"
+UNSET_ORG = "00000000-0000-0000-0000-000000000000"
 POLICY_INSERT_URL = f"{BASE}/portalapi/Policy/PolicyInsert"
 NEW_POLICY = {"name": "p", "application_ids": ["a"], "applies_to": "organization"}
 
@@ -223,6 +224,48 @@ async def test_object_from_another_org_is_refused(mcp, httpx_mock, tool, args, p
     with pytest.raises(ToolError, match="belongs to organization"):
         await mcp.call_tool(tool, {**args, "dry_run": False})
     assert [r.method for r in httpx_mock.get_requests()] == ["GET"]
+
+
+LETTER_ORG = "abcdefab-1111-1111-1111-abcdefabcdef"
+FETCHING_WRITES = [
+    ("application_delete", {"application_id": "a", "confirm": True}),
+    ("application_update", {"application_id": "a", "name": "n"}),
+    ("application_add_sha256_bulk", {"application_id": "a", "sha256_list": ["a" * 64]}),
+    ("policy_delete", {"policy_ids": ["a"], "confirm": True}),
+    ("policy_update", {"policy_id": "a", "name": "n"}),
+    ("policy_set_order", {"orders": [{"policy_id": "a", "order_by": 1}]}),
+]
+
+
+def answer_with_org(httpx_mock, org):
+    found = {"name": "x", "organizationId": org, "osType": 1, "computerGroupId": "g"}
+    httpx_mock.add_response(method="GET", json=found, is_reusable=True)
+    httpx_mock.add_response(json={"ok": True}, is_reusable=True, is_optional=True)
+
+
+@pytest.mark.parametrize(("tool", "args"), FETCHING_WRITES)
+async def test_org_ids_match_whatever_their_case_or_padding(mcp, httpx_mock, tool, args):
+    answer_with_org(httpx_mock, LETTER_ORG.upper())
+    args = {**args, "organization_id": f" {LETTER_ORG} "}
+    if tool == "application_add_sha256_bulk":
+        args["skip_existing"] = False
+    result = await mcp.call_tool(tool, args)
+    assert result.structured_content["organization_id"] == LETTER_ORG
+    assert "all zeros" not in json.dumps(result.structured_content)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize(("tool", "args"), FETCHING_WRITES)
+async def test_all_zero_org_counts_as_missing_and_is_flagged(mcp, httpx_mock, tool, args, dry_run):
+    answer_with_org(httpx_mock, UNSET_ORG)
+    if tool == "application_add_sha256_bulk":
+        args = {**args, "skip_existing": False}
+    result = await mcp.call_tool(tool, {**args, "dry_run": dry_run})
+    notes = json.dumps(result.structured_content["notes"])
+    assert "all zeros" in notes and "every organization" in notes
+    sent = [r for r in httpx_mock.get_requests() if r.method != "GET"]
+    assert bool(sent) != dry_run
+    assert all(UNSET_ORG.encode() not in r.content for r in sent)
 
 
 # --- every tool is classified ----------------------------------------------------

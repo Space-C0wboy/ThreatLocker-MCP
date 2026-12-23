@@ -26,9 +26,9 @@ from ..write_safety import (
     PlannedRequest,
     WriteBlocked,
     WritePlan,
+    check_owner,
     execute_plan,
     require_confirmation,
-    require_same_org,
     resolve_target_org,
 )
 from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
@@ -149,13 +149,16 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
     return []
 
 
-async def _get_policy(client: ThreatLockerClient, policy_id: str, org: str) -> dict[str, Any]:
+async def _get_policy(
+    client: ThreatLockerClient, policy_id: str, plan: WritePlan
+) -> dict[str, Any]:
+    org = plan.organization_id
     data = await client.request(
         "GET", POLICY_GET_BY_ID, organization_id=org, params={"policyId": policy_id}
     )
     if not isinstance(data, dict) or data.get("_empty_response"):
         raise WriteBlocked(f"Policy {policy_id} was not found in organization {org}.")
-    require_same_org("policy", row_value(data, "organizationId"), org)
+    check_owner(plan, "policy", policy_id, data)
     return data
 
 
@@ -419,11 +422,11 @@ def register(mcp: FastMCP) -> None:
         }
         if all(v is None for v in changes.values()):
             raise WriteBlocked("Nothing to do: pass at least one field to change.")
+        plan = WritePlan(tool="policy_update", organization_id=org)
         client = await get_client()
-        current = await _get_policy(client, policy_id, org)
+        current = await _get_policy(client, policy_id, plan)
         body, carried = build_policy_update_body(current, changes)
         body["policyId"] = policy_id
-        plan = WritePlan(tool="policy_update", organization_id=org)
         plan.add(
             PlannedRequest(
                 "PUT",
@@ -465,7 +468,7 @@ def register(mcp: FastMCP) -> None:
         client = await get_client()
         plan = WritePlan(tool="policy_set_order", organization_id=org)
         for change in orders:
-            current = await _get_policy(client, change.policy_id, org)
+            current = await _get_policy(client, change.policy_id, plan)
             body, _carried = build_policy_update_body(current, {"orderBy": change.order_by})
             body["policyId"] = change.policy_id
             plan.add(
@@ -499,10 +502,11 @@ def register(mcp: FastMCP) -> None:
     ) -> Any:
         require_confirmation(dry_run, confirm, "Deleting policies")
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="policy_delete", organization_id=org)
         client = await get_client()
         items = []
         for policy_id in policy_ids:
-            current = await _get_policy(client, policy_id, org)
+            current = await _get_policy(client, policy_id, plan)
             items.append(
                 {
                     "policyId": policy_id,
@@ -511,7 +515,6 @@ def register(mcp: FastMCP) -> None:
                     "osType": int(row_value(current, "osType") or 1),
                 }
             )
-        plan = WritePlan(tool="policy_delete", organization_id=org)
         plan.add(
             PlannedRequest(
                 "PUT",

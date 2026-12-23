@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 AUDIT_LOG_ENV = "THREATLOCKER_AUDIT_LOG"
 _DEFAULT_AUDIT_LOG = Path.home() / ".threatlocker-mcp" / "audit.jsonl"
 
+_UNSET_ORG = "00000000-0000-0000-0000-000000000000"
+
 
 class WriteBlocked(ValueError):
     """Raised before any HTTP call when a safety precondition is not met."""
@@ -99,6 +101,23 @@ def require_same_org(kind: str, object_org: str | None, target_org: str) -> None
             f"This {kind} belongs to organization {object_org}, not the target {target_org}. "
             "Nothing was sent. Pass that organization_id explicitly to change it."
         )
+
+
+def check_owner(plan: WritePlan, kind: str, object_id: str, data: dict[str, Any]) -> None:
+    """Block a fetched object of another organization; warn when its organization is all zeros.
+
+    An all-zero id is dropped from ``data``, so callers treat it like a missing one.
+    """
+    for key in [k for k in data if k.lower() == "organizationid"]:
+        if str(data[key]).strip() == _UNSET_ORG:
+            del data[key]
+            plan.notes.append(
+                f"WARNING: the API returned {kind} {object_id} with an organization id of all "
+                "zeros. It may be global, so this write could affect every organization. "
+                "Check it in the portal before executing."
+            )
+        else:
+            require_same_org(kind, data[key], plan.organization_id)
 
 
 def require_confirmation(dry_run: bool, confirm: bool, action: str) -> None:

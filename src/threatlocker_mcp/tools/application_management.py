@@ -25,10 +25,10 @@ from ..write_safety import (
     PlannedRequest,
     WriteBlocked,
     WritePlan,
+    check_owner,
     dry_run_result,
     execute_plan,
     require_confirmation,
-    require_same_org,
     resolve_target_org,
     send_one,
 )
@@ -75,8 +75,9 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
 
 
 async def _get_application(
-    client: ThreatLockerClient, application_id: str, org: str
+    client: ThreatLockerClient, application_id: str, plan: WritePlan
 ) -> dict[str, Any]:
+    org = plan.organization_id
     data = await client.request(
         "GET",
         APPLICATION_GET_BY_ID,
@@ -88,7 +89,7 @@ async def _get_application(
             f"Application {application_id} was not found in organization {org} "
             "(ApplicationGetById only returns custom applications)."
         )
-    require_same_org("application", row_value(data, "organizationId"), org)
+    check_owner(plan, "application", application_id, data)
     return data
 
 
@@ -357,14 +358,14 @@ def register(mcp: FastMCP) -> None:
             require_confirmation(dry_run, confirm, "Removing application file rules")
 
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="application_update", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         current_name = row_value(current, "name") or ""
         current_description = row_value(current, "description") or ""
         os_code = int(row_value(current, "osType") or 1)
         new_name = (name or current_name).strip()
 
-        plan = WritePlan(tool="application_update", organization_id=org)
         plan.notes.append(
             f"Current application: name={current_name!r}, osType={os_code}, "
             f"description={current_description!r}."
@@ -463,8 +464,9 @@ def register(mcp: FastMCP) -> None:
         org = resolve_target_org(organization_id)
         valid, rejected = normalize_sha256_list(sha256_list)
 
+        plan = WritePlan(tool="application_add_sha256_bulk", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         app_name = row_value(current, "name") or ""
         os_code = int(row_value(current, "osType") or 1)
 
@@ -479,7 +481,6 @@ def register(mcp: FastMCP) -> None:
             already_present = [h for h in valid if h in existing_hashes]
             valid = [h for h in valid if h not in existing_hashes]
 
-        plan = WritePlan(tool="application_add_sha256_bulk", organization_id=org)
         for sha in valid:
             rule = ApplicationFileRule(sha256=sha, notes=notes or DEFAULT_RULE_NOTES)
             plan.add(
@@ -540,6 +541,7 @@ def register(mcp: FastMCP) -> None:
             "failed_count": len(failed),
             "failed": failed,
             "already_present": already_present,
+            "notes": plan.notes,
         }
 
     @mcp.tool(
@@ -563,8 +565,9 @@ def register(mcp: FastMCP) -> None:
     ) -> Any:
         require_confirmation(dry_run, confirm, "Deleting an application")
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="application_delete", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         body = {
             "applications": [
                 {
@@ -580,7 +583,6 @@ def register(mcp: FastMCP) -> None:
             if force_with_policies
             else APPLICATION_UPDATE_FOR_DELETE
         )
-        plan = WritePlan(tool="application_delete", organization_id=org)
         plan.add(
             PlannedRequest(
                 "POST",
