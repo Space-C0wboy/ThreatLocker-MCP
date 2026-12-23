@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 AUDIT_LOG_ENV = "THREATLOCKER_AUDIT_LOG"
 _DEFAULT_AUDIT_LOG = Path.home() / ".threatlocker-mcp" / "audit.jsonl"
 
-_UNSET_ORG = "00000000-0000-0000-0000-000000000000"
+_UNSET_ORG = uuid.UUID(int=0)
 
 
 class WriteBlocked(ValueError):
@@ -94,9 +95,18 @@ def resolve_target_org(organization_id: str | None) -> str:
     return org or get_config().default_org_id
 
 
-def require_same_org(kind: str, object_org: str | None, target_org: str) -> None:
+def _org_key(org: Any) -> uuid.UUID | str:
+    """An organization id in comparable form, whatever its case, padding, braces or hyphens."""
+    text = str(org).strip().lower()
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        return text
+
+
+def require_same_org(kind: str, object_org: Any, target_org: str) -> None:
     """Block a write to an object the API says belongs to a different organization."""
-    if object_org and object_org.lower() != target_org.lower():
+    if object_org not in (None, "") and _org_key(object_org) != _org_key(target_org):
         raise WriteBlocked(
             f"This {kind} belongs to organization {object_org}, not the target {target_org}. "
             "Nothing was sent. Pass that organization_id explicitly to change it."
@@ -109,7 +119,7 @@ def check_owner(plan: WritePlan, kind: str, object_id: str, data: dict[str, Any]
     An all-zero id is dropped from ``data``, so callers treat it like a missing one.
     """
     for key in [k for k in data if k.lower() == "organizationid"]:
-        if str(data[key]).strip() == _UNSET_ORG:
+        if _org_key(data[key]) == _UNSET_ORG:
             del data[key]
             plan.notes.append(
                 f"WARNING: the API returned {kind} {object_id} with an organization id of all "

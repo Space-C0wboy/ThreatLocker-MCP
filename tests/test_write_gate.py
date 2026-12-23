@@ -312,6 +312,29 @@ async def test_org_ids_match_whatever_their_case_or_padding(mcp, httpx_mock, too
     assert "all zeros" not in json.dumps(result.structured_content)
 
 
+@pytest.mark.parametrize(
+    "zeros", [f"{{{UNSET_ORG}}}", UNSET_ORG.replace("-", ""), f" {UNSET_ORG} "]
+)
+async def test_every_spelling_of_the_all_zero_org_is_flagged(mcp, httpx_mock, zeros):
+    answer_with_org(httpx_mock, zeros)
+    result = await mcp.call_tool("policy_delete", {"policy_ids": ["a"]})
+    assert "all zeros" in json.dumps(result.structured_content["notes"])
+    [item] = result.structured_content["requests"][0]["json"]
+    assert item["organizationId"] == ORG
+
+
+async def test_same_org_in_another_spelling_is_accepted(mcp, httpx_mock):
+    answer_with_org(httpx_mock, "{" + ORG.replace("-", "") + "}")
+    await mcp.call_tool("policy_delete", {"policy_ids": ["a"]})
+
+
+@pytest.mark.parametrize("org", [5, 0])
+async def test_numeric_org_is_a_clear_refusal(mcp, httpx_mock, org):
+    answer_with_org(httpx_mock, org)
+    with pytest.raises(ToolError, match=f"belongs to organization {org}, not"):
+        await mcp.call_tool("policy_delete", {"policy_ids": ["a"]})
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize(("tool", "args"), FETCHING_WRITES)
 async def test_all_zero_org_counts_as_missing_and_is_flagged(mcp, httpx_mock, tool, args, dry_run):
