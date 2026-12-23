@@ -12,12 +12,14 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="action_log_get_by_parameters_v2",
         description="Get Action Logs By Parameters. NOTE: this endpoint runs in two modes depending on the `usenewsearch` header. The MCP defaults to `usenewsearch=true` (the new search path the portal SPA uses), which is the only mode that returns data. Required: `sourceTableId` (1=ActionLog, 2=DenyActionLog, 3=BaselineActionLog, 4=EventLogActionLog), `startDate`, `endDate`, and `paramsFieldsDto` (the MCP defaults this to []; the server returns HTTP 500 when the field is absent under the new search path). Omitting `sourceTableId` returns HTTP 500; omitting both date forms returns 417 'Invalid Date Range'. Pass `usenewsearch=null` to opt out into the legacy path -- but note the legacy path returns an empty body even when data exists, so this is only useful for back-compat probing.",
+        annotations=READ_ONLY,
     )
     async def action_log_get_by_parameters_v2(
         body: Annotated[models.ActionLogParamsDto, Field(description="Request body.")],
@@ -52,7 +54,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="action_log_get_by_id_v2", description="Action Log: Get By Id V2")
+    @mcp.tool(
+        name="action_log_get_by_id_v2",
+        description="Action Log: Get By Id V2",
+        annotations=READ_ONLY,
+    )
     async def action_log_get_by_id_v2(
         e_action_log_id: Annotated[str | None, Field(default=None)] = None,
         source_table_id: Annotated[int | None, Field(default=None)] = None,
@@ -95,6 +101,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="action_log_get_all_for_file_history_v2",
         description="Get All File History by hostname and fullpath NOTE: spec marks every parameter optional, but the API returns 417 'Missing Parameters. Unable to load details.' unless `fullPath` plus one of (`hostname`, `computerId`) is supplied.",
+        annotations=READ_ONLY,
     )
     async def action_log_get_all_for_file_history_v2(
         source_table_id: Annotated[int | None, Field(default=None)] = None,
@@ -140,6 +147,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="action_log_get_file_download_details_by_id",
         description="Action Log: Get File Download Details By Id",
+        annotations=READ_ONLY,
     )
     async def action_log_get_file_download_details_by_id(
         e_action_log_id: Annotated[str | None, Field(default=None)] = None,

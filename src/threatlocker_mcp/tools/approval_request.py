@@ -12,12 +12,14 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import DESTRUCTIVE, READ_ONLY, WRITES
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_get_by_parameters",
         description="Approval Request: Get By Parameters NOTE: `statusId` is required (e.g. 1 for Pending). Calls without it return HTTP 500. Each result's `requestorReason` is base64-encoded -- decode before display. For the decoded reason plus richer file/policy context, follow up with `approval_request_get_permit_application_by_id`.",
+        annotations=READ_ONLY,
     )
     async def approval_request_get_by_parameters(
         body: Annotated[models.ApprovalRequestParametersDto, Field(description="Request body.")],
@@ -50,6 +52,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_get_by_id",
         description="Get Approval Request By ID NOTE: `requestorReason` is base64-encoded -- decode before display. `approval_request_get_permit_application_by_id` returns the same request with the reason already decoded under `fileDetails.requestorReason`, plus file/policy/ringfencing context.",
+        annotations=READ_ONLY,
     )
     async def approval_request_get_by_id(
         approval_request_id: Annotated[str | None, Field(default=None)] = None,
@@ -80,7 +83,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="approval_request_get_count", description="Get Approval Request Pending Count")
+    @mcp.tool(
+        name="approval_request_get_count",
+        description="Get Approval Request Pending Count",
+        annotations=READ_ONLY,
+    )
     async def approval_request_get_count(
         include_child_organizations: Annotated[bool | None, Field(default=None)] = None,
         organization_id: Annotated[
@@ -113,6 +120,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_get_permit_application_by_id",
         description="Get Permit Application Details By Approval Request Id",
+        annotations=READ_ONLY,
     )
     async def approval_request_get_permit_application_by_id(
         approval_request_id: Annotated[str | None, Field(default=None)] = None,
@@ -146,6 +154,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_permit_application",
         description="Approve Permit Application Request WORKFLOW: take_ownership -> get_permit_application_by_id -> application_get_matching_list -> permit_application. Start from the DTO returned by get_permit_application_by_id and modify the choices below. REQUIRED FIELDS (KB-documented, all must be present): `approvalRequest.approvalRequestId`; `approvalRequest.json` -- copy verbatim from get_permit_application_by_id (server uses it to reconstruct file/action context, omitting it causes silent failures); `userinstance` -- the portal shard ('h', 'g', etc.), parsed from the request's `portalApiUrl` subdomain; `isFromApproval: true`; `hasOriginApprovalCenter: true`; `actionType` (copy from request: 'elevate'/'execute'/'install'); `osType` (1=Windows, 2=Mac, 3=Linux, 5=WinXP); `organizationId`, `computerId` (copy from request); `organizationIds` -- list of parent org IDs above the request's org (`[]` for top-level); `fileDetails.fullPath`. APP SELECTION (set exactly ONE mode on `matchingApplications`): (a) PREFERRED -- use `application_get_matching_list` result. Prefer tenant-owned match (its `organizationId` equals the call's `organizationId`) over master-org/BUILT-IN (`organizationName: \"master\"`). Set `useMatchingApplication: true`, populate `matchingApplication` with the chosen result; set others false and their objects to `null`. The DTO's `hasMatchingApplication` flag is UNRELIABLE -- trust `application_get_matching_list.hasMatching` instead. *** CRITICAL -- BUILT-IN match REQUIRES entire-org scope. When the chosen match has `organizationName: \"master\"`, you MUST set `policyLevel.toEntireOrganization: true`. Pairing a BUILT-IN with computer-scope returns HTTP 401 \"Missing the '' permission\" (misleading -- it's actually a body-shape error). Verified 2026-05-21. Tenant-owned matches and new apps use the default all-flags-false scope. (b) FALLBACK -- add to existing custom app (discover via `application_get_for_application_options`). Set `useExistingApplication: true`, populate `existingApplication`; others null. (c) LAST RESORT -- create new app. Set `useNewApplication: true` and `newApplicationName` to a non-null derived name (e.g. file stem title-cased: `vlc.exe` -> \"VLC\"). Null returns HTTP 417 'Must enter a name for a new application'. POLICY (`policyConditions.ruleId`): 0=manual rules, 1=Install Mode 1hr, 2=Learning Mode 1hr, 3=Monitor Mode 1hr. Set `useExistingPolicy: true` to reuse an existing policy (`manualOptions` then carries the rule criteria). SCOPE (`policyLevel`): default 'this computer' = ALL THREE flags false (`toEntireOrganization`/`toComputerGroup`/`toComputer`); scope is inferred from top-level `computerId`. Setting `toComputer: true` returns HTTP 417 'Provided applies to ID does not associate with a known OS type'. For computer group, set `toComputerGroup: true` and populate `selectedComputerGroup` (discover via `computer_group_get_dropdown_by_organization_id`). For entire-org, set `toEntireOrganization: true`. ACTION TYPE: for elevate set `isElevationRequest: true` and `isExecutionRequest: false`; for execute reverse. Both are spec-readOnly but MUST be sent matching the action. SHAPE: send `null` (not omit) for unused sub-objects -- `matchingApplication`, `existingApplication`, `selectedComputerGroup`, `policyExpirationDate`, `elevationExpirationDate`. Wrong shape = opaque HTTP 500. PERMISSIONS: API key user needs one of 'Approve for Entire Organization', 'Approve for Group', 'Approve for Single Computer', or 'Approve for Single Computer Application Only' in Administrators.",
+        annotations=DESTRUCTIVE,
     )
     async def approval_request_permit_application(
         body: Annotated[models.PermitApplicationDto, Field(description="Request body.")],
@@ -175,7 +184,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="approval_request_update_for_reject", description="Reject Approval Request")
+    @mcp.tool(
+        name="approval_request_update_for_reject",
+        description="Reject Approval Request",
+        annotations=DESTRUCTIVE,
+    )
     async def approval_request_update_for_reject(
         body: Annotated[
             models.ApprovalRequestUpdateParametersDto, Field(description="Request body.")
@@ -206,7 +219,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="approval_request_update_for_ignore", description="Ignore Approval Request")
+    @mcp.tool(
+        name="approval_request_update_for_ignore",
+        description="Ignore Approval Request",
+        annotations=DESTRUCTIVE,
+    )
     async def approval_request_update_for_ignore(
         body: Annotated[
             models.ApprovalRequestUpdateParametersDto, Field(description="Request body.")
@@ -240,6 +257,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_update_for_take_ownership",
         description="Take Ownership of Approval Request",
+        annotations=WRITES,
     )
     async def approval_request_update_for_take_ownership(
         body: Annotated[models.ApprovalRequestDto, Field(description="Request body.")],
@@ -272,6 +290,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_get_storage_approval_by_id",
         description="Get Storage Approval Request By Id",
+        annotations=READ_ONLY,
     )
     async def approval_request_get_storage_approval_by_id(
         approval_request_id: Annotated[str | None, Field(default=None)] = None,
@@ -305,6 +324,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_permit_storage_approval",
         description="Approve Storage Request NOT YET LIVE-TESTED -- expect shape sensitivity similar to `approval_request_permit_application`. WORKFLOW: take_ownership -> get_storage_approval_by_id -> permit_storage_approval. Start from the DTO returned by `approval_request_get_storage_approval_by_id` and modify the choices below. LIKELY REQUIRED (by analogy with the application-permit flow): `approvalRequest` -- copy verbatim from get_storage_approval_by_id; `json` -- verbatim copy from the same response, used by the server to reconstruct the storage-request context. DEVICE / SCOPE FLAGS (set exactly one mode): `addDeviceToExisting` -- add the storage device to an existing storage policy (populate `existingStoragePolicy`); `deviceExists` -- the device is already known to ThreatLocker; `allStorageDevices` -- apply to all storage devices in scope; `allFilePaths` -- apply to all paths rather than just `selectedPath`; `allUserGroups` -- apply to all users/groups rather than the populated `usersList`/`userGroups`. Set unused companion objects (`existingStoragePolicy`, `newStorageDevice`) to `null`, not omitted. EXPIRATION: `expirationDate` is ISO 8601 UTC; null = permanent. RESPONSE: `responseSubject` and `responseReason` are shown to the requester; `notifyOnResponse` controls whether they're emailed. If the server returns HTTP 401 \"Missing the '' permission\" (empty interpolation), suspect body-shape rather than permissions -- same root cause as the application-permit flow.",
+        annotations=DESTRUCTIVE,
     )
     async def approval_request_permit_storage_approval(
         body: Annotated[models.StorageApprovalDto, Field(description="Request body.")],
@@ -337,6 +357,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="approval_request_get_file_download_details_by_id",
         description="Get File Download Details By Approval Request Id",
+        annotations=READ_ONLY,
     )
     async def approval_request_get_file_download_details_by_id(
         approval_request_id: Annotated[str | None, Field(default=None)] = None,

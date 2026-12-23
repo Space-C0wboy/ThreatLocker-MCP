@@ -12,10 +12,13 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="application_get_by_id", description="Get Application by Id.")
+    @mcp.tool(
+        name="application_get_by_id", description="Get Application by Id.", annotations=READ_ONLY
+    )
     async def application_get_by_id(
         application_id: Annotated[str | None, Field(default=None)] = None,
         organization_id: Annotated[
@@ -45,7 +48,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="application_get_matching_list", description="Get Matching Applications")
+    @mcp.tool(
+        name="application_get_matching_list",
+        description="Get Matching Applications",
+        annotations=READ_ONLY,
+    )
     async def application_get_matching_list(
         body: Annotated[models.ApplicationMatchParameterDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -77,6 +84,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="application_get_for_application_options",
         description="Load Application List custom + built-in applications available to permit a file into. Use this when the `permit_application` flow needs `useExistingApplication: true` -- i.e., adding the requested file to an app discovered through means other than `application_get_matching_list`. Filter by `osType` (1=Windows, 2=MAC, 3=Linux, 5=Windows XP), optional `searchText` to narrow by name, and `includeBuiltIn` to include master-org BUILT-IN apps. (Renamed from the KB's `ApplicationGetListForAddToApplication`.)",
+        annotations=READ_ONLY,
     )
     async def application_get_for_application_options(
         body: Annotated[
@@ -111,6 +119,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="application_get_for_maintenance_mode",
         description="Get Application Options for Maintenance Scheduling List applications eligible for use with a Maintenance Mode when processing an approval request. Filter by `osType` (1=Windows, 2=MAC, 3=Linux, 5=Windows XP). Maintenance Modes (Installation/Learning/Monitor) are selected on the `permit_application` body via `policyConditions.ruleId` (1/2/3 respectively).",
+        annotations=READ_ONLY,
     )
     async def application_get_for_maintenance_mode(
         os_type: Annotated[int | None, Field(default=None)] = None,
@@ -144,6 +153,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="application_get_research_details_by_id",
         description="Get Application Research Details by Id. Optional. Get ThreatLocker's research data (description, risks, mitigations) for an application before permitting it. Useful for decision support when the chosen `matchingApplication` or `existingApplication` is a sensitive built-in or unknown app.",
+        annotations=READ_ONLY,
     )
     async def application_get_research_details_by_id(
         application_id: Annotated[str | None, Field(default=None)] = None,

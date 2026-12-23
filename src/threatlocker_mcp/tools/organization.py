@@ -11,12 +11,14 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="list_organizations",
         description="Get Organizations For Move Computers Returns the organizations the current API key can target. Use this FIRST to discover org GUIDs to pass as `organization_id` to other tools. Despite the path name (the endpoint also feeds the portal's 'move computers' org picker), the result is the canonical list of accessible orgs for this key. `searchText` filters by display name; pass an empty string for the full list.",
+        annotations=READ_ONLY,
     )
     async def list_organizations(
         search_text: Annotated[str | None, Field(default=None)] = None,

@@ -136,3 +136,60 @@ async def test_object_from_another_org_is_refused(mcp, httpx_mock, tool, args, p
     with pytest.raises(ToolError, match="belongs to organization"):
         await mcp.call_tool(tool, {**args, "dry_run": False})
     assert [r.method for r in httpx_mock.get_requests()] == ["GET"]
+
+
+# --- every tool is classified ----------------------------------------------------
+
+# A new tool must be added here deliberately, otherwise it has to behave like a write tool.
+READ_ONLY_TOOLS = {
+    "action_log_get_all_for_file_history_v2",
+    "action_log_get_by_id_v2",
+    "action_log_get_by_parameters_v2",
+    "action_log_get_file_download_details_by_id",
+    "action_log_search",
+    "application_files_list",
+    "application_get_by_id",
+    "application_get_for_application_options",
+    "application_get_for_maintenance_mode",
+    "application_get_matching_list",
+    "application_get_research_details_by_id",
+    "application_list",
+    "approval_request_get_by_id",
+    "approval_request_get_by_parameters",
+    "approval_request_get_count",
+    "approval_request_get_file_download_details_by_id",
+    "approval_request_get_permit_application_by_id",
+    "approval_request_get_storage_approval_by_id",
+    "computer_get_by_all_parameters",
+    "computer_get_for_edit_by_id",
+    "computer_group_get_dropdown_by_organization_id",
+    "computer_group_get_group_and_computer",
+    "list_organizations",
+    "maintenance_mode_get_by_computer_id",
+    "online_devices_get_by_parameters",
+    "policy_get_by_id",
+    "policy_list",
+    "report_get_by_organization_id",
+    "system_audit_get_by_parameters",
+    "system_audit_get_for_health_center",
+    "tag_get_by_id",
+    "tag_get_dropdown_options_by_organization_id",
+}
+# Writes that only restore protection or claim a request; every other write is destructive.
+NON_DESTRUCTIVE_WRITES = {
+    "approval_request_update_for_take_ownership",
+    "computer_enable_protection",
+    "computer_update_to_finish_maintenance_mode",
+    "maintenance_mode_end_by_id",
+}
+
+
+async def test_every_tool_declares_whether_it_writes(mcp):
+    tools = {t.name: t.annotations for t in await mcp.list_tools()}
+    assert READ_ONLY_TOOLS <= set(tools)
+    unlabelled = sorted(n for n, a in tools.items() if a is None)
+    assert unlabelled == []
+    hints = {n: a.model_dump(by_alias=True) for n, a in tools.items()}
+    assert {n for n, h in hints.items() if h["readOnlyHint"]} == READ_ONLY_TOOLS
+    writes = set(tools) - READ_ONLY_TOOLS
+    assert {n for n in writes if not hints[n]["destructiveHint"]} == NON_DESTRUCTIVE_WRITES

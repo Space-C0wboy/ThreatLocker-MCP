@@ -32,7 +32,7 @@ from ..write_safety import (
     resolve_target_org,
     send_one,
 )
-from ._params import Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
 
 APPLICATION_GET_BY_ID = "/portalapi/Application/ApplicationGetById"
 APPLICATION_GET_BY_PARAMETERS = "/portalapi/Application/ApplicationGetByParameters"
@@ -162,6 +162,7 @@ def _rules_with_notes(rules: list[ApplicationFileRule]) -> list[ApplicationFileR
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="application_list",
+        annotations=READ_ONLY,
         description=(
             "List custom (and optionally built-in) applications in an organization, paged. "
             "Use this to find an application's GUID by name before calling the other "
@@ -217,6 +218,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_files_list",
+        annotations=READ_ONLY,
         description=(
             "List an application's file rules, paged. `application_get_by_id` returns "
             "`applicationFiles: []` even for apps with ~1,000 rules — use this instead. "
@@ -274,6 +276,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_insert",
+        annotations=DESTRUCTIVE,
         description=(
             "Create a custom application (POST Application/ApplicationInsert). Required: `name` "
             "(unique per OS type). `os_type`: 1=Windows (default), 2=Mac, 3=Linux (names accepted). "
@@ -320,6 +323,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_update",
+        annotations=DESTRUCTIVE,
         description=(
             "Update a custom application: rename / change description (PUT "
             "Application/ApplicationUpdateById), add file rules (POST "
@@ -432,6 +436,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_add_sha256_bulk",
+        annotations=DESTRUCTIVE,
         description=(
             "Add many SHA256 hash-only rules to an existing custom application. Validates and "
             "de-duplicates the input (64-hex), skips hashes the app already has "
@@ -539,6 +544,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_delete",
+        annotations=DESTRUCTIVE,
         description=(
             "Delete a custom application. Reads the app first, then POSTs "
             "Application/ApplicationUpdateForDelete (apps with no policies). If the app still has "

@@ -342,6 +342,32 @@ HAND_WRITTEN_TOOL_MODULES: frozenset[str] = frozenset(
 )
 
 
+# Endpoints that change tenant state, mapped to the annotation constant (tools/_params.py)
+# their tool carries. Every other chosen endpoint is annotated read-only, so a new write
+# endpoint MUST be added here; tests/test_write_gate.py fails when one is missed.
+WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
+    ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerEnableProtection", "post"): "WRITES",
+    ("/portalapi/Computer/ComputerDisableProtection", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode", "post"): "WRITES",
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForReject", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForIgnore", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForTakeOwnership", "post"): "WRITES",
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"): "DESTRUCTIVE",
+    ("/portalapi/MaintenanceMode/MaintenanceModeInsert", "post"): "DESTRUCTIVE",
+    ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch"): "WRITES",
+    (
+        "/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate",
+        "post",
+    ): "DESTRUCTIVE",
+    ("/portalapi/Tag/TagUpdate", "post"): "DESTRUCTIVE",
+}
+
+
 CHOSEN_ENDPOINTS: list[tuple[str, str]] = [
     # Computer (9)
     ("/portalapi/Computer/ComputerGetByAllParameters", "post"),
@@ -737,10 +763,12 @@ def generate_tools_module(
     needs_models = any(
         (op.get("requestBody") or {}).get("content", {}).get("application/json") for _, _, op in ops
     )
+    annotations = {WRITE_ENDPOINTS.get((path, method), "READ_ONLY") for path, method, _ in ops}
     if needs_models:
         lines.append("from .. import models")
     lines += [
         "from ..client import get_client",
+        f"from ._params import {', '.join(sorted(annotations))}",
         "",
         "",
         "def register(mcp: FastMCP) -> None:",
@@ -905,8 +933,9 @@ def generate_tools_module(
             f'        return await client.request("{method.upper()}", "{path}", {call_kwargs_str})'
         )
 
+        annotation = WRITE_ENDPOINTS.get((path, method), "READ_ONLY")
         tool_block = (
-            f'    @mcp.tool(name="{func_name}", description={first_line[:4000]!r})\n'
+            f'    @mcp.tool(name="{func_name}", description={first_line[:4000]!r}, annotations={annotation})\n'
             f"    async def {func_name}(\n"
             f"{sig},\n"
             f"    ) -> Any:\n"

@@ -11,12 +11,14 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="computer_group_get_group_and_computer",
         description="Get Groups and Computer NOTE: this endpoint can return very large payloads (>100KB for a single populated group) when called without scoping. Pass a specific `computerGroupId` and set only the `include_*` flags you actually need; unscoped calls may exceed downstream output limits.",
+        annotations=READ_ONLY,
     )
     async def computer_group_get_group_and_computer(
         computer_group_id: Annotated[str | None, Field(default=None)] = None,
@@ -76,6 +78,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="computer_group_get_dropdown_by_organization_id",
         description="Get Computer Groups by OrganizationId",
+        annotations=READ_ONLY,
     )
     async def computer_group_get_dropdown_by_organization_id(
         computer_group_o_s_type_id: Annotated[int | None, Field(default=None)] = None,

@@ -12,12 +12,14 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import DESTRUCTIVE, READ_ONLY, WRITES
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="maintenance_mode_get_by_computer_id",
         description="Get Maintenance Schedule By Computer Id",
+        annotations=READ_ONLY,
     )
     async def maintenance_mode_get_by_computer_id(
         computer_id: Annotated[str | None, Field(default=None)] = None,
@@ -48,7 +50,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="maintenance_mode_insert", description="Add to Maintenance Schedule")
+    @mcp.tool(
+        name="maintenance_mode_insert",
+        description="Add to Maintenance Schedule",
+        annotations=DESTRUCTIVE,
+    )
     async def maintenance_mode_insert(
         body: Annotated[models.MaintenanceModeInsertDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -77,7 +83,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="maintenance_mode_end_by_id", description="End Maintenance Schedule")
+    @mcp.tool(
+        name="maintenance_mode_end_by_id",
+        description="End Maintenance Schedule",
+        annotations=WRITES,
+    )
     async def maintenance_mode_end_by_id(
         body: Annotated[models.MaintenanceModeEndDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -109,6 +119,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="maintenance_mode_update_end_date_time_for_specific_date",
         description="Updated Maintenance Mode End Date Time. Reschedules the end time of an existing maintenance window for a specific computer without terminating it. Pass the new `maintenanceEndDate` (ISO 8601 UTC). To END maintenance immediately use `computer_update_to_finish_maintenance_mode` (by computer) or `maintenance_mode_end_by_id` (by maintenance schedule).",
+        annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_update_end_date_time_for_specific_date(
         body: Annotated[

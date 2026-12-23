@@ -31,7 +31,7 @@ from ..write_safety import (
     require_same_org,
     resolve_target_org,
 )
-from ._params import Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
 
 POLICY_GET_BY_ID = "/portalapi/Policy/PolicyGetById"
 POLICY_GET_BY_PARAMETERS = "/portalapi/Policy/PolicyGetByParameters"
@@ -236,6 +236,7 @@ def _compact_policy(row: dict[str, Any], org: str) -> dict[str, Any]:
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="policy_list",
+        annotations=READ_ONLY,
         description=(
             "List Allowlisting policies with filters (POST Policy/PolicyGetByParameters, or "
             "Policy/PolicyGetForViewPoliciesByApplicationId when `application_id` is given). "
@@ -314,6 +315,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_insert",
+        annotations=DESTRUCTIVE,
         description=(
             "Create an Allowlisting policy (POST Policy/PolicyInsert). Required: `name`, "
             "`application_ids` (GUID list), `applies_to` ('organization' for entire org, or a "
@@ -378,6 +380,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_update",
+        annotations=DESTRUCTIVE,
         description=(
             "Update an Allowlisting policy: rename, description, enable/disable, applies-to, "
             "application list, action, log action or order. Does a read-modify-write: GET "
@@ -443,6 +446,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_set_order",
+        annotations=DESTRUCTIVE,
         description=(
             "Set the order number (orderBy) for one or more policies. Lower numbers are evaluated "
             "first regardless of applies-to level; negatives are not allowed. Implemented as a "
@@ -478,6 +482,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_delete",
+        annotations=DESTRUCTIVE,
         description=(
             "Delete one or more Allowlisting policies in a single organization (PUT "
             "Policy/PolicyUpdateForDeleteByIds). Each policy is read first to fill the required "
@@ -523,6 +528,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policies_deploy",
+        annotations=DESTRUCTIVE,
         description=(
             "The portal's 'Deploy Policies' action: POST DeployPolicyQueue/DeployPolicies pushes "
             "pending policy changes to every computer in the target organization. Pass both "

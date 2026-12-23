@@ -12,10 +12,15 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import DESTRUCTIVE, READ_ONLY, WRITES
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="computer_get_by_all_parameters", description="Load Computers By All Parameters")
+    @mcp.tool(
+        name="computer_get_by_all_parameters",
+        description="Load Computers By All Parameters",
+        annotations=READ_ONLY,
+    )
     async def computer_get_by_all_parameters(
         body: Annotated[models.ComputerParameterDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -44,7 +49,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_get_for_edit_by_id", description="Get Computer Information By Id.")
+    @mcp.tool(
+        name="computer_get_for_edit_by_id",
+        description="Get Computer Information By Id.",
+        annotations=READ_ONLY,
+    )
     async def computer_get_for_edit_by_id(
         computer_id: Annotated[str | None, Field(default=None)] = None,
         organization_id: Annotated[
@@ -74,7 +83,9 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_update_for_edit", description="Update Computer")
+    @mcp.tool(
+        name="computer_update_for_edit", description="Update Computer", annotations=DESTRUCTIVE
+    )
     async def computer_update_for_edit(
         body: Annotated[models.ComputerUpdateDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -103,7 +114,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_enable_protection", description="Computer Enable Protection")
+    @mcp.tool(
+        name="computer_enable_protection",
+        description="Computer Enable Protection",
+        annotations=WRITES,
+    )
     async def computer_enable_protection(
         body: Annotated[models.ComputerEnableProtectionDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -132,7 +147,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_disable_protection", description="Disable Computer Protection")
+    @mcp.tool(
+        name="computer_disable_protection",
+        description="Disable Computer Protection",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_disable_protection(
         body: Annotated[models.ComputerDisabledProtectionDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -164,6 +183,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="computer_update_maintenance_mode",
         description="Updates a device's maintenance mode settings.",
+        annotations=DESTRUCTIVE,
     )
     async def computer_update_maintenance_mode(
         body: Annotated[
@@ -195,7 +215,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_move_to_other_organization", description="Move Computer")
+    @mcp.tool(
+        name="computer_move_to_other_organization",
+        description="Move Computer",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_move_to_other_organization(
         body: Annotated[models.ComputerTransferDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -224,7 +248,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_update_baseline_rescan", description="Update Baseline Rescan Computer")
+    @mcp.tool(
+        name="computer_update_baseline_rescan",
+        description="Update Baseline Rescan Computer",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_update_baseline_rescan(
         body: Annotated[models.ComputerRescanBaselineDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -256,6 +284,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="computer_update_to_finish_maintenance_mode",
         description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs.",
+        annotations=WRITES,
     )
     async def computer_update_to_finish_maintenance_mode(
         body: Annotated[
