@@ -167,7 +167,7 @@ def record_audit(
         log_path = audit_log_path()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, default=str) + "\n")
+            fh.write(json.dumps(redact(record, get_config().api_key), default=str) + "\n")
     except OSError as e:  # pragma: no cover - depends on filesystem state
         logger.warning("Could not write audit record to %s: %s", audit_log_path(), e)
 

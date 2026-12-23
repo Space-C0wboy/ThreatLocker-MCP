@@ -138,6 +138,64 @@ async def test_api_key_is_redacted_from_audit_and_tool_output(mcp, httpx_mock, t
         assert KEY not in str(err.value)
 
 
+async def test_key_in_a_network_error_stays_out_of_the_server_log(mcp, httpx_mock, caplog):
+    httpx_mock.add_exception(httpx.RemoteProtocolError(f"illegal status line: {KEY}"))
+    with pytest.raises(ToolError):
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    assert "Error calling tool" in caplog.text and "Traceback" in caplog.text
+    assert KEY not in caplog.text
+
+
+async def test_key_stays_out_of_the_read_retry_warning(mcp, httpx_mock, monkeypatch, caplog):
+    monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
+    httpx_mock.add_exception(httpx.ConnectError(f"bad {KEY}"))
+    httpx_mock.add_response(json=[])
+    await mcp.call_tool("list_organizations", {})
+    assert "Network error on attempt 1: bad [redacted]" in caplog.text
+    assert KEY not in caplog.text
+
+
+async def test_key_in_a_status_line_stays_out_of_the_request_log(mcp, httpx_mock, caplog):
+    caplog.set_level("INFO")
+    reason = {"reason_phrase": KEY.encode(), "http_version": b"HTTP/1.1"}
+    httpx_mock.add_callback(lambda _: httpx.Response(200, json=[], extensions=reason))
+    await mcp.call_tool("list_organizations", {})
+    assert "HTTP/1.1 200 [redacted]" in caplog.text and KEY not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "reply", [{"json": [{"name": f"a {KEY}", KEY: 1}]}, {"text": f"a {KEY}"}], ids=["json", "text"]
+)
+async def test_key_in_a_successful_reply_is_redacted(mcp, httpx_mock, reply):
+    httpx_mock.add_response(**reply)
+    result = await mcp.call_tool("list_organizations", {})
+    assert "[redacted]" in str(result) and KEY not in str(result)
+
+
+async def test_redirected_read_is_an_error(mcp, httpx_mock):
+    httpx_mock.add_response(status_code=302, text=f"moved {KEY}")
+    with pytest.raises(ToolError, match=r"HTTP 302: moved \[redacted\]"):
+        await mcp.call_tool("list_organizations", {})
+
+
+async def test_key_with_quotes_and_backslashes_is_redacted(mcp, httpx_mock, monkeypatch):
+    key = "te'st\"\\secret"
+    monkeypatch.setenv("THREATLOCKER_API_KEY", key)
+    monkeypatch.setattr(config_module, "_config", None)
+    httpx_mock.add_response(status_code=400, json={"sent": [{"field": key}]})
+    with pytest.raises(ToolError) as err:
+        await mcp.call_tool("policy_insert", {**NEW_POLICY, "dry_run": False})
+    assert "[redacted]" in str(err.value) and "secret" not in str(err.value)
+
+
+async def test_every_audit_field_is_redacted(mcp, httpx_mock, tmp_path):
+    httpx_mock.add_response(json={"ok": True})
+    args = {**NEW_POLICY, "dry_run": False, "organization_id": f"org {KEY}"}
+    await mcp.call_tool("policy_insert", args)
+    [line] = audit(tmp_path)
+    assert line["organization_id"] == "org [redacted]"
+
+
 async def test_audit_target_and_label_are_redacted_and_short(mcp, httpx_mock, tmp_path):
     httpx_mock.add_response(json={"ok": True}, is_reusable=True)
     args = {"computer_id": KEY + "x" * 5000, "computer_name": "n" * 5000}

@@ -9,13 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
-- Audit log: a write that was sent but got an unreadable response (or was cancelled) is now recorded with outcome `unknown` instead of leaving no line. Failed writes store the HTTP status and at most 200 characters of the API message, never the raw response body.
+- Audit log: a write that was sent but got an unreadable response (or was cancelled) is now recorded with outcome `unknown` instead of leaving no line. Failed writes store the HTTP status and at most 200 characters of the API's text message, not the whole response body.
 - An API key with an embedded line break, control or non-ASCII character is refused at startup; the HTTP library used to quote the key in the error text.
 - Application and policy writes are refused when the object the API returns belongs to a different organization than the one targeted. Pass its `organization_id` explicitly.
 - Every tool now carries MCP `readOnlyHint` / `destructiveHint` annotations, so clients can tell reads from writes.
 - A write is no longer resent after a network error or a 5xx response, because it may already have been applied; the error says so. Reads are still retried, and so is a write turned away with 429.
-- The API key is redacted from error text in tool output and in the audit log. The audit log keeps an API error message only when it is text, and long target ids and labels are cut.
-- A redirect answer to a write is now an error instead of a success. Redirects, 5xx responses and network errors are audited as `unknown`, not `error`, because the change may have been applied.
+- The API key, exactly as written, is redacted from API replies, error text, the audit log and the server log (not from HTTP library output at `LOG_LEVEL=DEBUG`). The audit log keeps an API error message only when it is text, and long target ids and labels are cut. The tool result can still show what the API echoes back.
+- A redirect answer is now an error instead of a success. For writes, redirects, 5xx responses and network errors are audited as `unknown`, not `error`, because the change may have been applied.
 - An application or policy the API returns with an all-zero organization id is treated as having none, and the result warns that it may be global.
 
 ### CI

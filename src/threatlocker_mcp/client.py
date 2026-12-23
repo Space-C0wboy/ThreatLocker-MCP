@@ -51,9 +51,15 @@ def _parse_retry_after(header_value: str | None) -> float | None:
     return max(0.0, delta)
 
 
-def redact(text: str, api_key: str) -> str:
+def redact(value: Any, api_key: str) -> Any:
     """Remove the API key, which an error message can echo back."""
-    return text.replace(api_key, "[redacted]")
+    if isinstance(value, str):
+        return value.replace(api_key, "[redacted]")
+    if isinstance(value, list):
+        return [redact(item, api_key) for item in value]
+    if isinstance(value, dict):
+        return {redact(k, api_key): redact(v, api_key) for k, v in value.items()}
+    return value
 
 
 def api_message(body: Any) -> str | None:
@@ -193,7 +199,7 @@ class ThreatLockerClient:
                     note = _WRITE_UNCERTAIN if is_write else ""
                     raise ThreatLockerAPIError(
                         0, redact(f"{note}Network error: {e}", self._config.api_key)
-                    ) from e
+                    ) from None  # a chained traceback would log the unredacted error
                 logger.warning(
                     "Network error on attempt %d: %s",
                     attempt + 1,
@@ -216,21 +222,25 @@ class ThreatLockerClient:
                     next_backoff = random.uniform(0, 2**attempt)
                 continue
 
-            # Redirects are not followed, so a redirected write did not reach its endpoint as sent.
-            if response.status_code >= 400 or (is_write and response.status_code >= 300):
+            # Redirects are not followed, so a redirected request did not reach its endpoint.
+            if response.status_code >= 300:
                 body: Any
                 try:
                     body = response.json()
                 except ValueError:
                     body = response.text
-                message = redact(api_message(body) or str(body), self._config.api_key)
+                body = redact(body, self._config.api_key)  # before str() escapes the key
+                message = api_message(body) or str(body)
                 if is_write and not 400 <= response.status_code < 500:
                     message = _WRITE_UNCERTAIN + message
                 raise ThreatLockerAPIError(response.status_code, message, body)
 
-            response_headers = {k.lower(): v for k, v in response.headers.items()}
+            response_headers = redact(
+                {k.lower(): v for k, v in response.headers.items()}, self._config.api_key
+            )
 
             def _finish(payload: Any, _headers: dict[str, str] = response_headers) -> Any:
+                payload = redact(payload, self._config.api_key)
                 return (payload, _headers) if include_headers else payload
 
             if not response.content:
