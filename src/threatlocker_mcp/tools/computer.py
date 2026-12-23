@@ -18,6 +18,7 @@ from ..write_safety import (
     execute_plan,
     may_lower_protection,
     require_confirmation,
+    require_move_target,
     resolve_target_org,
     target_ids,
 )
@@ -220,6 +221,7 @@ def register(mcp: FastMCP) -> None:
                 target_id=target_ids(body_json),
             )
         )
+        require_move_target(body_json)
         return await execute_plan(plan, dry_run=dry_run)
 
     @mcp.tool(

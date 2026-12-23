@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A redirect answer is now an error instead of a success. For writes, redirects, 5xx responses and network errors are audited as `unknown`, not `error`, because the change may have been applied.
 - An application or policy the API returns with an all-zero organization id, in any GUID spelling, is treated as having none, and the result warns that it may be global.
 - A write is refused when its body names a different organization as the one being changed. Other organization ids in the body, such as the destination of a computer move, are shown as `other_organizations` in the dry run and the audit log.
+- `computer_move_to_other_organization` is refused when `targetOrganizationId` is missing or all zeros.
 
 ### CI
 - GitHub Actions are pinned to full commit SHAs, the build backend is pinned, and CI installs from a committed `uv.lock`.

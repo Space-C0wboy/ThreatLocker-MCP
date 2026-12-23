@@ -422,7 +422,8 @@ async def body_tools(mcp, *, read_only: bool) -> list:
 @pytest.mark.parametrize("failure", ["network", 500, 503, 429])
 async def test_writes_are_resent_only_after_429(mcp, httpx_mock, monkeypatch, failure):
     monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
-    writes = [(t, {"body": {}}) for t in await body_tools(mcp, read_only=False)]
+    body = {"targetOrganizationId": OTHER_ORG}  # a move needs one, the rest ignore it
+    writes = [(t, {"body": body}) for t in await body_tools(mcp, read_only=False)]
     assert len(writes) == 16
     writes += [(t, NEW_POLICY) for t in await mcp.list_tools() if t.name == "policy_insert"]
     if failure == "network":
@@ -553,7 +554,7 @@ async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body)
 
 @pytest.mark.parametrize("tool", GENERATED_WRITES)
 async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_path, tool):
-    body = {"computerId": "c-1", "marker": "SENT-BODY"}
+    body = {"computerId": "c-1", "marker": "SENT-BODY", "targetOrganizationId": OTHER_ORG}
     dry = (await mcp.call_tool(tool, {"body": body})).structured_content
     assert dry["dry_run"] is True and dry["organization_id"] == ORG
     assert dry["requests"][0]["json"]["marker"] == "SENT-BODY"
@@ -653,6 +654,46 @@ async def test_move_shows_its_destination(mcp, httpx_mock, tmp_path, status):
     await mcp.call_tool(tool, live, raise_on_error=False)
     [line] = audit(tmp_path)
     assert (line["organization_id"], line["other_organizations"]) == (ORG, expected)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {"targetOrganizationId": None},
+        {"targetOrganizationId": " "},
+        {"targetOrganizationId": UNSET_ORG},
+        {"TargetOrganizationId": UNSET_ORG},
+        {"targetOrganizationId": OTHER_ORG, "TargetOrganizationId": UNSET_ORG},
+    ],
+)
+async def test_move_without_a_real_destination_is_refused(mcp, httpx_mock, target, dry_run):
+    body = {**COMPUTERS, **target}
+    args = {"body": body, "dry_run": dry_run, "confirm": True}
+    with pytest.raises(ToolError, match="targetOrganizationId"):
+        await mcp.call_tool("computer_move_to_other_organization", args)
+    assert httpx_mock.get_requests() == []
+
+
+async def test_move_to_its_own_org_is_shown(mcp):
+    body = {**COMPUTERS, "targetOrganizationId": ORG}
+    dry = await mcp.call_tool("computer_move_to_other_organization", {"body": body})
+    request = dry.structured_content["requests"][0]
+    assert request["other_organizations"] == {"targetOrganizationId": [ORG]}
+
+
+async def test_body_org_ids_match_whatever_their_case_or_padding(mcp):
+    body = {"tagId": "t", "organizationId": f" {LETTER_ORG.upper()} "}
+    args = {"body": body, "organization_id": LETTER_ORG}
+    dry = await mcp.call_tool("tag_update", args)
+    assert "other_organizations" not in dry.structured_content["requests"][0]
+
+
+async def test_audit_target_skips_ids_that_are_not_scalars(mcp):
+    body = {"tagId": "t-7", "computerId": {"echo": "SENT-BODY"}}
+    dry = await mcp.call_tool("tag_update", {"body": body})
+    assert dry.structured_content["requests"][0]["target_id"] == "t-7"
 
 
 async def test_other_org_fields_are_shown_not_blocked(mcp):

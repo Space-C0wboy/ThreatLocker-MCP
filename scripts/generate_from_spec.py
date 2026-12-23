@@ -398,6 +398,9 @@ CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
 }
 
 
+MOVE_ENDPOINT = ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post")
+
+
 CHOSEN_ENDPOINTS: list[tuple[str, str]] = [
     # Computer (9)
     ("/portalapi/Computer/ComputerGetByAllParameters", "post"),
@@ -798,7 +801,7 @@ def generate_tools_module(
         lines.append("from .. import models")
     lines += [
         "from ..client import get_client",
-        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, may_lower_protection, require_confirmation, resolve_target_org, target_ids",
+        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, may_lower_protection, require_confirmation, require_move_target, resolve_target_org, target_ids",
         f"from ._params import Confirm, DryRun, WriteOrgId, {', '.join(sorted(annotations))}",
         "",
         "",
@@ -915,6 +918,11 @@ def generate_tools_module(
                 args.append("        confirm: Confirm = False")
                 gate_note += " Executing also requires `confirm=true`."
                 confirm_line = f"        require_confirmation(dry_run, confirm, {func_name!r})\n"
+            move_line = (
+                "        require_move_target(body_json)\n"
+                if (path, method) == MOVE_ENDPOINT
+                else ""
+            )
             confirm_if_line = ""
             if condition := CONFIRM_IF_ENDPOINTS.get((path, method)):
                 args.append("        confirm: Confirm = False")
@@ -933,6 +941,7 @@ def generate_tools_module(
                 f"{confirm_if_line}"
                 f'        plan = WritePlan(tool="{func_name}", organization_id=resolve_target_org(organization_id))\n'
                 f'        plan.add(PlannedRequest("{method.upper()}", "{path}", json=body_json, target_id=target_ids(body_json)))\n'
+                f"{move_line}"
                 "        return await execute_plan(plan, dry_run=dry_run)\n\n"
             )
             continue

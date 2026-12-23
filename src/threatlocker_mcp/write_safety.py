@@ -201,10 +201,21 @@ def target_ids(body: Any) -> str | None:
         elif isinstance(node, dict):
             for key in nested:
                 collect(node.get(key))
-            found.extend(str(node[key]) for key in wanted if node.get(key))
+            values = (node.get(key) for key in wanted)
+            found.extend(str(v) for v in values if v and isinstance(v, (str, int)))
 
     collect(body)
     return ",".join(dict.fromkeys(found)) or None
+
+
+def require_move_target(body: dict[str, Any]) -> None:
+    """Block a computer move that names no destination organization, or an all-zero one."""
+    targets = [v for k, v in body.items() if k.lower() == "targetorganizationid"] or [None]
+    if not all(str(target or "").strip(" {}-0") for target in targets):
+        raise WriteBlocked(
+            "targetOrganizationId is missing or all zeros, so the move has no destination. "
+            "Nothing was sent."
+        )
 
 
 _END_DATES = ("enddatetime", "maintenanceenddate", "monitoronlydatetime")
