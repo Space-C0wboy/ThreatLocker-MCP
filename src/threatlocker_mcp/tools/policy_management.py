@@ -84,6 +84,11 @@ _GET_ALIASES: dict[str, tuple[str, ...]] = {
     "applicationIdList": ("applicationIds",),
 }
 
+# Lower-cased org ids and alternate names for checked fields; extra_fields must not smuggle them in.
+_PROTECTED_INSERT_FIELDS = {"organizationid", "organizationids"} | {
+    alias.lower() for aliases in _GET_ALIASES.values() for alias in aliases
+}
+
 # Keys returned by policy_list in compact mode (first match wins per group).
 _COMPACT_GROUPS: dict[str, tuple[str, ...]] = {
     "policyId": ("policyId",),
@@ -315,7 +320,8 @@ def register(mcp: FastMCP) -> None:
             "`is_enabled` defaults to FALSE (policy created disabled) — pass true to enable. "
             "`add_to_top=true` places it first (orderBefore); default appends to the bottom. "
             "`extra_fields` passes through any other KB-documented PolicyInsert field verbatim "
-            "(e.g. ringfencingOptions, monitorMode, endDate). Run policies_deploy afterwards. "
+            "(e.g. ringfencingOptions, monitorMode, endDate); it cannot override "
+            "the other arguments or the target org. Run policies_deploy afterwards. "
             "`dry_run` defaults to TRUE. Writes target the configured default org unless "
             "`organization_id` is given explicitly."
         ),
@@ -351,6 +357,13 @@ def register(mcp: FastMCP) -> None:
             "allUserGroups": True,
         }
         if extra_fields:
+            protected = _PROTECTED_INSERT_FIELDS | {k.lower() for k in body} - {"allusergroups"}
+            blocked = sorted(k for k in extra_fields if k.lower() in protected)
+            if blocked:
+                raise WriteBlocked(
+                    f"extra_fields may not set {blocked}: use the tool's own arguments "
+                    "(organization_id picks the target org). Nothing was sent."
+                )
             body.update(extra_fields)
         plan = WritePlan(tool="policy_insert", organization_id=org)
         plan.add(

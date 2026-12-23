@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
+
 ## [0.3.0] - 2026-11-22
 
 ### Added
