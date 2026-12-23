@@ -524,3 +524,92 @@ async def test_audit_names_nested_targets(mcp):
     assert dry.structured_content["requests"][0]["target_id"] == "r-1,c-1"
     # Nulls survive: the permit endpoint rejects a body with them stripped.
     assert dry.structured_content["requests"][0]["json"]["policyExpirationDate"] is None
+
+
+# --- organization ids inside the body -----------------------------------------------
+
+COMPUTERS = {"computerDetailDtos": [{"computerId": "c-1", "organizationId": ORG}]}
+
+
+@pytest.mark.parametrize(
+    ("tool", "body"),
+    [
+        ("tag_update", {"tagId": "t", "organizationId": OTHER_ORG}),
+        ("tag_update", {"tagId": "t", "OrganizationID": OTHER_ORG}),  # API ignores key case
+        ("computer_update_to_finish_maintenance_mode", {"organizationId": OTHER_ORG}),
+        ("maintenance_mode_update_end_date_time_for_specific_date", {"organizationId": OTHER_ORG}),
+        ("computer_update_maintenance_mode", {"computerDetailDto": {"organizationId": OTHER_ORG}}),
+        *(
+            (tool, {"computerDetailDtos": [{"organizationId": ORG}, {"organizationId": OTHER_ORG}]})
+            for tool in (
+                "computer_enable_protection",
+                "computer_disable_protection",
+                "computer_update_baseline_rescan",
+                "computer_move_to_other_organization",
+            )
+        ),
+        ("approval_request_update_for_take_ownership", {"organizationId": OTHER_ORG}),
+        ("approval_request_permit_application", {"organizationId": OTHER_ORG}),
+        *(
+            (tool, {"approvalRequest": {"organizationId": OTHER_ORG}})
+            for tool in (
+                "approval_request_permit_application",
+                "approval_request_permit_storage_approval",
+            )
+        ),
+        *(
+            (tool, {key: [{"organizationId": OTHER_ORG}]})
+            for tool in ("approval_request_update_for_reject", "approval_request_update_for_ignore")
+            for key in (
+                "approvalRequestDtos",
+                "allowedApprovalRequestDtos",
+                "deniedApprovalRequestDtos",
+            )
+        ),
+    ],
+)
+async def test_body_naming_another_org_is_refused(mcp, httpx_mock, tmp_path, tool, body):
+    tools = {t.name: t for t in await mcp.list_tools()}
+    for args in ({"body": body}, call_args(tools[tool], {"body": body})):  # dry run, then live
+        with pytest.raises(ToolError, match="belongs to organization"):
+            await mcp.call_tool(tool, args)
+    assert httpx_mock.get_requests() == [] and audit(tmp_path) == []
+
+
+async def test_body_naming_the_target_org_is_sent(mcp, httpx_mock):
+    httpx_mock.add_response(json={"ok": True})
+    body = {"computerDetailDtos": [{"organizationId": ORG.upper()}, {"organizationId": UNSET_ORG}]}
+    await mcp.call_tool("computer_enable_protection", {"body": body, "dry_run": False})
+    assert len(httpx_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize("status", [200, 503])
+async def test_move_shows_its_destination(mcp, httpx_mock, tmp_path, status):
+    tool = "computer_move_to_other_organization"
+    body = {**COMPUTERS, "targetOrganizationId": OTHER_ORG}
+    dry = (await mcp.call_tool(tool, {"body": body})).structured_content
+    expected = {"targetOrganizationId": [OTHER_ORG]}
+    assert dry["requests"][0]["other_organizations"] == expected
+
+    httpx_mock.add_response(status_code=status, json={"ok": True})
+    live = {"body": body, "dry_run": False, "confirm": True}
+    await mcp.call_tool(tool, live, raise_on_error=False)
+    [line] = audit(tmp_path)
+    assert (line["organization_id"], line["other_organizations"]) == (ORG, expected)
+
+
+async def test_other_org_fields_are_shown_not_blocked(mcp):
+    body = {
+        "organizationId": ORG,
+        "organizationIds": [OTHER_ORG],
+        "approvalRequest": {"organizationId": ORG, "masterOrganizationId": OTHER_ORG},
+        "matchingApplications": {"matchingApplication": {"organizationId": OTHER_ORG}},
+        "policyLevel": {"selectedComputerGroup": {"organizationId": OTHER_ORG}},
+    }
+    dry = await mcp.call_tool("approval_request_permit_application", {"body": body})
+    assert dry.structured_content["requests"][0]["other_organizations"] == {
+        "organizationIds": [OTHER_ORG],
+        "approvalRequest.masterOrganizationId": [OTHER_ORG],
+        "matchingApplications.matchingApplication.organizationId": [OTHER_ORG],
+        "policyLevel.selectedComputerGroup.organizationId": [OTHER_ORG],
+    }

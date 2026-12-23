@@ -10,7 +10,8 @@ is not listed as read-only lacks the gate. The same three rules apply everywhere
 2. The target organization is either an explicit ``organization_id`` or the
    configured default (``THREATLOCKER_ORG_ID``). Write tools deliberately do
    not accept ``override_organization_id``; there is no other way to hit a
-   different org.
+   different org. A body that names another org as the one being changed is
+   refused; every other org id in it is listed in the dry run and audit line.
 3. Deploying, deleting, removing rules, approving requests, disabling protection,
    starting or extending maintenance mode and moving a computer to another
    organization additionally require ``confirm=True`` when ``dry_run=False``.
@@ -28,6 +29,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +39,18 @@ from .client import ThreatLockerAPIError, api_message, get_client, redact
 from .config import get_config
 
 logger = logging.getLogger(__name__)
+
+# Body fields that say which organization is being changed, lower-cased because the API ignores
+# key case. Any other org id is only reported: a move's destination, parent and owner orgs.
+_ACTING_ORG_FIELDS = {
+    "organizationid",
+    "computerdetaildto.organizationid",
+    "computerdetaildtos.organizationid",
+    "approvalrequest.organizationid",
+    "approvalrequestdtos.organizationid",
+    "allowedapprovalrequestdtos.organizationid",
+    "deniedapprovalrequestdtos.organizationid",
+}
 
 AUDIT_LOG_ENV = "THREATLOCKER_AUDIT_LOG"
 _DEFAULT_AUDIT_LOG = Path.home() / ".threatlocker-mcp" / "audit.jsonl"
@@ -60,6 +74,8 @@ class PlannedRequest:
     target_id: str | None = None
     # Free-text label shown in dry-run output and the audit log.
     purpose: str = ""
+    # Org ids in the body other than the target, by field path. Filled in by WritePlan.add.
+    other_organizations: dict[str, list[str]] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"method": self.method, "path": self.path}
@@ -67,6 +83,8 @@ class PlannedRequest:
             out["purpose"] = self.purpose
         if self.target_id is not None:
             out["target_id"] = self.target_id
+        if self.other_organizations:
+            out["other_organizations"] = self.other_organizations
         if self.params:
             out["params"] = self.params
         if self.json is not None:
@@ -84,8 +102,29 @@ class WritePlan:
     notes: list[str] = field(default_factory=list)
 
     def add(self, request: PlannedRequest) -> PlannedRequest:
+        for path, org in _body_orgs(request.json):
+            if path.lower() in _ACTING_ORG_FIELDS:
+                require_same_org(f"request body ({path})", org, self.organization_id)
+            elif org.lower() != self.organization_id.lower() or path == "targetOrganizationId":
+                seen = request.other_organizations.setdefault(path, [])
+                if org not in seen:
+                    seen.append(org)
         self.requests.append(request)
         return request
+
+
+def _body_orgs(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    """Every organization id in a request body with its field path (list positions left out)."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _body_orgs(item, path)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _body_orgs(value, f"{path}.{key}" if path else key)
+    elif node and path.lower().endswith(("organizationid", "organizationids")):
+        org = str(node).strip()[:64]
+        if _org_key(org) != _UNSET_ORG:
+            yield path, org
 
 
 def resolve_target_org(organization_id: str | None) -> str:
@@ -177,6 +216,7 @@ def record_audit(
     target_id: str | None,
     outcome: str,
     detail: str | None = None,
+    other_organizations: dict[str, list[str]] | None = None,
 ) -> None:
     """Append one audit line. Failures to write the audit file are logged, never raised."""
 
@@ -193,6 +233,8 @@ def record_audit(
         "target_id": None if target_id is None else clean(target_id, 2000),
         "outcome": outcome,
     }
+    if other_organizations:
+        record["other_organizations"] = other_organizations
     if detail:
         record["detail"] = clean(detail, 300)
     try:
@@ -242,6 +284,7 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
             method=request.method,
             path=request.path,
             target_id=request.target_id,
+            other_organizations=request.other_organizations,
             # Only a 4xx says the API turned the write down; after anything else it may have landed.
             outcome="error" if 400 <= e.status_code < 500 else "unknown",
             detail=_error_detail(e),
@@ -254,6 +297,7 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
             method=request.method,
             path=request.path,
             target_id=request.target_id,
+            other_organizations=request.other_organizations,
             outcome="unknown",
             detail=f"No usable response ({type(e).__name__}); the change may have been applied",
         )
@@ -264,6 +308,7 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
         method=request.method,
         path=request.path,
         target_id=request.target_id,
+        other_organizations=request.other_organizations,
         outcome="ok",
         detail=request.purpose or None,
     )
