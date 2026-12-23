@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An API key with an embedded line break, control or non-ASCII character is refused at startup; the HTTP library used to quote the key in the error text.
 - Application and policy writes are refused when the object the API returns belongs to a different organization than the one targeted. Pass its `organization_id` explicitly.
 
+### CI
+- GitHub Actions are pinned to full commit SHAs, the build backend is pinned, and CI installs from a committed `uv.lock`.
+
 ## [0.3.0] - 2026-11-22
 
 ### Added
