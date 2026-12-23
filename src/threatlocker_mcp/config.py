@@ -32,6 +32,13 @@ class Config:
                 "THREATLOCKER_API_KEY is required. Set it in your environment or .env file."
             )
 
+        if not (api_key.isascii() and api_key.isprintable()):
+            # Caught here because the HTTP library quotes the whole value in its error text.
+            raise ConfigError(
+                "THREATLOCKER_API_KEY contains a line break, control or non-ASCII character. "
+                "Copy the key again."
+            )
+
         default_org_id = os.getenv("THREATLOCKER_ORG_ID", "").strip()
         if not default_org_id:
             raise ConfigError("THREATLOCKER_ORG_ID is required (your default organization GUID).")

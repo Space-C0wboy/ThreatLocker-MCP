@@ -11,7 +11,7 @@ from fastmcp.exceptions import ToolError
 from threatlocker_mcp import client as client_module
 from threatlocker_mcp import config as config_module
 from threatlocker_mcp import write_safety
-from threatlocker_mcp.server import build_server
+from threatlocker_mcp.server import build_server, main
 
 BASE = "https://api.example.test"
 ORG = "11111111-1111-1111-1111-111111111111"
@@ -98,3 +98,17 @@ async def test_audit_detail_does_not_store_echoed_bodies(mcp, httpx_mock, tmp_pa
     [line] = audit(tmp_path)
     assert line["detail"].startswith("HTTP 400") and kept in line["detail"]
     assert "SENT-BODY" not in line["detail"] and len(line["detail"]) < 250
+
+
+# --- API key --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["PART1\nPART2", "PART1\x00PART2", "PART1\u2013PART2"])
+def test_unsendable_api_key_is_refused_without_echoing_it(monkeypatch, capsys, key):
+    monkeypatch.setattr(config_module.os, "getenv", {"THREATLOCKER_API_KEY": key}.get)
+    monkeypatch.setattr(config_module, "_config", None)
+    monkeypatch.setattr("sys.argv", ["threatlocker-mcp"])
+    assert main() == 2
+    err = capsys.readouterr().err
+    assert "THREATLOCKER_API_KEY contains" in err
+    assert "PART1" not in err and "PART2" not in err
