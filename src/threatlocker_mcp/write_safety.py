@@ -178,6 +178,7 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
             organization_id=plan.organization_id,
             params=request.params or None,
             json=request.json,
+            is_write=True,
         )
     except ThreatLockerAPIError as e:
         record_audit(

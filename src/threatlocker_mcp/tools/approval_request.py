@@ -182,6 +182,7 @@ def register(mcp: FastMCP) -> None:
             organization_id=organization_id,
             json=body_json,
             extra_headers=extra_headers or None,
+            is_write=True,
         )
 
     @mcp.tool(
@@ -217,6 +218,7 @@ def register(mcp: FastMCP) -> None:
             organization_id=organization_id,
             json=body_json,
             extra_headers=extra_headers or None,
+            is_write=True,
         )
 
     @mcp.tool(
@@ -252,6 +254,7 @@ def register(mcp: FastMCP) -> None:
             organization_id=organization_id,
             json=body_json,
             extra_headers=extra_headers or None,
+            is_write=True,
         )
 
     @mcp.tool(
@@ -285,6 +288,7 @@ def register(mcp: FastMCP) -> None:
             organization_id=organization_id,
             json=body_json,
             extra_headers=extra_headers or None,
+            is_write=True,
         )
 
     @mcp.tool(
@@ -352,6 +356,7 @@ def register(mcp: FastMCP) -> None:
             organization_id=organization_id,
             json=body_json,
             extra_headers=extra_headers or None,
+            is_write=True,
         )
 
     @mcp.tool(

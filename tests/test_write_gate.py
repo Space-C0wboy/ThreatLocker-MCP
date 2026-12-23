@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 
+import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -193,3 +194,54 @@ async def test_every_tool_declares_whether_it_writes(mcp):
     assert {n for n, h in hints.items() if h["readOnlyHint"]} == READ_ONLY_TOOLS
     writes = set(tools) - READ_ONLY_TOOLS
     assert {n for n in writes if not hints[n]["destructiveHint"]} == NON_DESTRUCTIVE_WRITES
+
+
+# --- a write is never sent twice ----------------------------------------------------
+
+
+def call_args(tool, args: dict) -> dict:
+    """Arguments that make a write tool really send, whichever gate arguments it has."""
+    props = tool.inputSchema["properties"]
+    return {**args, **{k: v for k, v in {"dry_run": False, "confirm": True}.items() if k in props}}
+
+
+async def body_tools(mcp, *, read_only: bool) -> list:
+    tools = [t for t in await mcp.list_tools() if "body" in t.inputSchema["properties"]]
+    return [t for t in tools if (t.name in READ_ONLY_TOOLS) == read_only]
+
+
+@pytest.mark.parametrize("failure", ["network", 500, 503, 429])
+async def test_writes_are_resent_only_after_429(mcp, httpx_mock, monkeypatch, failure):
+    monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
+    writes = [(t, {"body": {}}) for t in await body_tools(mcp, read_only=False)]
+    assert len(writes) == 16
+    writes += [(t, NEW_POLICY) for t in await mcp.list_tools() if t.name == "policy_insert"]
+    if failure == "network":
+        httpx_mock.add_exception(httpx.ReadTimeout("late"), is_reusable=True)
+    else:
+        httpx_mock.add_response(status_code=failure, is_reusable=True)
+    sent, errors = {}, []
+    for tool, args in writes:
+        before = len(httpx_mock.get_requests())
+        with pytest.raises(ToolError) as err:
+            await mcp.call_tool(tool.name, call_args(tool, args))
+        sent[tool.name] = len(httpx_mock.get_requests()) - before
+        errors.append("may already have been applied" in str(err.value))
+    assert set(sent.values()) == {3 if failure == 429 else 1}, sent
+    assert set(errors) == {failure != 429}
+
+
+@pytest.mark.parametrize("failure", ["network", 503])
+async def test_post_reads_are_still_retried(mcp, httpx_mock, monkeypatch, failure):
+    monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
+    reads = await body_tools(mcp, read_only=True)
+    assert reads
+    for tool in reads:
+        if failure == "network":
+            httpx_mock.add_exception(httpx.ReadTimeout("late"))
+        else:
+            httpx_mock.add_response(status_code=failure)
+        httpx_mock.add_response(json={"ok": True})
+        await mcp.call_tool(tool.name, {"body": {}})
+    assert {r.method for r in httpx_mock.get_requests()} == {"POST"}
+    assert len(httpx_mock.get_requests()) == 2 * len(reads)

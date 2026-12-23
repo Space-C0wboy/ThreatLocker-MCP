@@ -16,6 +16,10 @@ from .config import Config, get_config
 logger = logging.getLogger(__name__)
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+# A write is resent only after 429: the request was turned away. After a network error or a 5xx
+# it may already have been applied.
+_WRITE_RETRYABLE_STATUS_CODES = frozenset({429})
+_WRITE_UNCERTAIN = "Not retried: the change may already have been applied, check before resending. "
 _MAX_RETRIES = 3
 # Cap any server-suggested Retry-After at this value (seconds) so a misbehaving
 # upstream can't park us indefinitely.
@@ -121,11 +125,14 @@ class ThreatLockerClient:
         json: Any | None = None,
         extra_headers: dict[str, str] | None = None,
         include_headers: bool = False,
+        is_write: bool = False,
     ) -> Any:
         """Send a request and return parsed JSON (or raw text if not JSON).
 
         Retries up to _MAX_RETRIES times on transient errors (network failures
         and 5xx / 429 responses) with exponential backoff (1 s, 2 s, …).
+        With ``is_write`` only 429 is retried. The caller decides, because many
+        reads here are POSTs.
 
         When ``include_headers`` is true the return value is a
         ``(payload, headers)`` tuple, where ``headers`` is a plain dict of the
@@ -141,6 +148,8 @@ class ThreatLockerClient:
         logger.debug(
             "%s %s params=%s org=%s", method, path, params, headers.get("ManagedOrganizationId")
         )
+
+        retryable = _WRITE_RETRYABLE_STATUS_CODES if is_write else _RETRYABLE_STATUS_CODES
 
         # Next sleep duration is set by the previous iteration when it decides to
         # retry — driven by Retry-After if present, else exponential backoff + jitter.
@@ -167,8 +176,9 @@ class ThreatLockerClient:
                     headers=headers,
                 )
             except httpx.HTTPError as e:
-                if attempt == _MAX_RETRIES - 1:
-                    raise ThreatLockerAPIError(0, f"Network error: {e}") from e
+                if is_write or attempt == _MAX_RETRIES - 1:
+                    note = _WRITE_UNCERTAIN if is_write else ""
+                    raise ThreatLockerAPIError(0, f"{note}Network error: {e}") from e
                 logger.warning("Network error on attempt %d: %s", attempt + 1, e)
                 # Exponential backoff with full jitter (AWS-style): pick uniformly
                 # from [0, base * 2^attempt] to spread out concurrent retriers.
@@ -176,7 +186,7 @@ class ThreatLockerClient:
                 continue
 
             # Retry on transient server-side errors unless this is the last attempt.
-            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES - 1:
+            if response.status_code in retryable and attempt < _MAX_RETRIES - 1:
                 logger.warning(
                     "HTTP %d on attempt %d — will retry", response.status_code, attempt + 1
                 )
@@ -198,6 +208,8 @@ class ThreatLockerClient:
                     if isinstance(body, dict)
                     else str(body)
                 )
+                if is_write and response.status_code >= 500:
+                    message = _WRITE_UNCERTAIN + message
                 raise ThreatLockerAPIError(response.status_code, message, body)
 
             response_headers = {k.lower(): v for k, v in response.headers.items()}

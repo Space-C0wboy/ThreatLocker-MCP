@@ -920,6 +920,8 @@ def generate_tools_module(
         if body_arg:
             call_kwargs.append("json=body_json")
         call_kwargs.append("extra_headers=extra_headers or None")
+        if (path, method) in WRITE_ENDPOINTS:
+            call_kwargs.append("is_write=True")
         call_kwargs_str = ", ".join(call_kwargs)
 
         body_lines = []
