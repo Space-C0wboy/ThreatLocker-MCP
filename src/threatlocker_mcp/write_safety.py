@@ -1,7 +1,9 @@
 """Guard rails shared by every tool that changes ThreatLocker state.
 
-Every write tool in this server goes through the helpers here so the same
-three rules apply everywhere:
+Every write tool goes through the helpers here: the hand-written application and
+policy tools, and the generated ones (WRITE_ENDPOINTS in
+scripts/generate_from_spec.py). tests/test_write_gate.py fails when a tool that
+is not listed as read-only lacks the gate. The same three rules apply everywhere:
 
 1. ``dry_run`` defaults to **True**. A dry run returns the exact request(s)
    that would be sent plus the target organization, and sends nothing.
@@ -9,8 +11,9 @@ three rules apply everywhere:
    configured default (``THREATLOCKER_ORG_ID``). Write tools deliberately do
    not accept ``override_organization_id``; there is no other way to hit a
    different org.
-3. Destructive operations (deploy, delete, remove) additionally require
-   ``confirm=True`` when ``dry_run=False``.
+3. Deploying, deleting, removing rules, approving requests, disabling protection,
+   starting or extending maintenance mode and moving a computer to another
+   organization additionally require ``confirm=True`` when ``dry_run=False``.
 
 Every write that was sent is appended to a local JSON-lines audit file. A line
 holds ids, a short label (which can include an object name) and, on failure, the
@@ -139,6 +142,25 @@ def require_confirmation(dry_run: bool, confirm: bool, action: str) -> None:
             f"{action} requires confirm=true in addition to dry_run=false. "
             "Nothing was sent. Re-run with dry_run=false and confirm=true to proceed."
         )
+
+
+def target_ids(body: Any) -> str | None:
+    """Ids of the requests, computers or tags a generated write names, for dry runs and the audit."""
+    wanted = ("approvalRequestId", "computerId", "maintenanceModeId", "tagId")
+    nested = ("approvalRequest", "approvalRequestDtos", "computerDetailDto", "computerDetailDtos")
+    found: list[str] = []
+
+    def collect(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                collect(item)
+        elif isinstance(node, dict):
+            for key in nested:
+                collect(node.get(key))
+            found.extend(str(node[key]) for key in wanted if node.get(key))
+
+    collect(body)
+    return ",".join(dict.fromkeys(found)) or None
 
 
 def audit_log_path() -> Path:

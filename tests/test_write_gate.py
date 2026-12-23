@@ -455,3 +455,72 @@ async def test_post_reads_are_still_retried(mcp, httpx_mock, monkeypatch, failur
         await mcp.call_tool(tool.name, {"body": {}})
     assert {r.method for r in httpx_mock.get_requests()} == {"POST"}
     assert len(httpx_mock.get_requests()) == 2 * len(reads)
+
+
+# --- the gate covers generated write tools ----------------------------------------
+
+NEEDS_CONFIRM = {
+    "application_delete",
+    "application_update",
+    "approval_request_permit_application",
+    "approval_request_permit_storage_approval",
+    "computer_disable_protection",
+    "computer_move_to_other_organization",
+    "computer_update_maintenance_mode",
+    "maintenance_mode_insert",
+    "maintenance_mode_update_end_date_time_for_specific_date",
+    "policies_deploy",
+    "policy_delete",
+}
+GENERATED_WRITES = sorted(
+    NON_DESTRUCTIVE_WRITES
+    | {n for n in NEEDS_CONFIRM if n.startswith(("approval_", "computer_", "maintenance_"))}
+    | {
+        "approval_request_update_for_ignore",
+        "approval_request_update_for_reject",
+        "computer_update_baseline_rescan",
+        "computer_update_for_edit",
+        "tag_update",
+    }
+)
+
+
+async def test_every_tool_not_listed_read_only_has_the_gate(mcp):
+    props = {t.name: t.inputSchema["properties"] for t in await mcp.list_tools()}
+    writes = {n: p for n, p in props.items() if n not in READ_ONLY_TOOLS}
+    assert sorted(n for n, p in writes.items() if "dry_run" not in p) == []
+    assert all(p["dry_run"]["default"] is True for p in writes.values())
+    assert sorted(n for n, p in writes.items() if "override_organization_id" in p) == []
+    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM
+
+
+@pytest.mark.parametrize("tool", GENERATED_WRITES)
+async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_path, tool):
+    body = {"computerId": "c-1", "marker": "SENT-BODY"}
+    dry = (await mcp.call_tool(tool, {"body": body})).structured_content
+    assert dry["dry_run"] is True and dry["organization_id"] == ORG
+    assert dry["requests"][0]["json"]["marker"] == "SENT-BODY"
+    live = {"body": body, "dry_run": False, "organization_id": OTHER_ORG}
+    if tool in NEEDS_CONFIRM:
+        with pytest.raises(ToolError, match="confirm=true"):
+            await mcp.call_tool(tool, live)
+        live["confirm"] = True
+    assert httpx_mock.get_requests() == [] and audit(tmp_path) == []
+
+    httpx_mock.add_response(json={"ok": True}, match_headers={"ManagedOrganizationId": OTHER_ORG})
+    result = (await mcp.call_tool(tool, live)).structured_content
+    assert result["results"][0]["response"] == {"ok": True}
+    [line] = audit(tmp_path)
+    assert (line["tool"], line["organization_id"], line["target_id"]) == (tool, OTHER_ORG, "c-1")
+    assert "SENT-BODY" not in json.dumps(line)
+
+
+async def test_audit_names_nested_targets(mcp):
+    body = {"computerDetailDtos": [{"computerId": "c-1"}, {"computerId": "c-2"}]}
+    dry = await mcp.call_tool("computer_disable_protection", {"body": body})
+    assert dry.structured_content["requests"][0]["target_id"] == "c-1,c-2"
+    body = {"approvalRequest": {"approvalRequestId": "r-1"}, "computerId": "c-1"}
+    dry = await mcp.call_tool("approval_request_permit_application", {"body": body})
+    assert dry.structured_content["requests"][0]["target_id"] == "r-1,c-1"
+    # Nulls survive: the permit endpoint rejects a body with them stripped.
+    assert dry.structured_content["requests"][0]["json"]["policyExpirationDate"] is None

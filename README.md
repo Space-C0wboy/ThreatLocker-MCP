@@ -43,7 +43,7 @@ All request bodies are typed Pydantic models (63 generated from the spec), so th
 
 The application / policy management tools wrap endpoints that ThreatLocker documents in its [PortalAPI knowledge-base articles](https://threatlocker.kb.help/portalapiapplication/) rather than in the public Swagger document (`Application/ApplicationInsert`, `ApplicationFile/*`, `Policy/PolicyInsert`, `Policy/PolicyUpdateById`, `Policy/PolicyGetByParameters`, `DeployPolicyQueue/DeployPolicies`, ...). Field names are taken from those articles verbatim.
 
-### Write safety (application / policy tools)
+### Write safety (every tool that changes something)
 
 Every tool that changes applications or policies follows the same rules:
 
@@ -51,7 +51,7 @@ Every tool that changes applications or policies follows the same rules:
 |------|-----------|
 | **`dry_run` defaults to `true`** | The tool returns the exact request(s) it would send (method, path, body) plus the target org, and sends nothing. Pass `dry_run=false` to execute. |
 | **Explicit org for anything but the default** | Writes go to `THREATLOCKER_ORG_ID` unless `organization_id` is given. Write tools do not accept `override_organization_id`; there is no silent fallback to another org. If the API returns an application or policy with an all-zero organization id, the result carries a warning: it may be global. |
-| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. |
+| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. So do `computer_disable_protection`, `computer_update_maintenance_mode`, `computer_move_to_other_organization`, `approval_request_permit_application`, `approval_request_permit_storage_approval`, `maintenance_mode_insert` and `maintenance_mode_update_end_date_time_for_specific_date`. |
 | **Read-modify-write** | `policy_update` / `policy_set_order` read the policy first and resend every existing setting (the API resets omitted fields); `application_update` reads the app so an omitted description is preserved. The dry run shows exactly what was carried over. |
 | **Local audit log** | Each write that was sent appends a JSON line (timestamp, tool, org, target id, method, path, outcome, detail) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). Outcome `unknown` means the change may have been applied: check the portal. `detail` is a short label, which can include an object name, or the API's short error text. Headers and whole request bodies are not stored. If the file cannot be written, the server logs a warning and the write still goes out. |
 
@@ -153,10 +153,10 @@ Fully quit Claude Desktop (tray icon → **Quit** on Windows; **⌘Q** on macOS)
 
 ## Multi-Organization Usage
 
-Every tool accepts two optional parameters for targeting specific organizations in a parent/child tenant hierarchy:
+Every read tool accepts two optional parameters for targeting specific organizations in a parent/child tenant hierarchy:
 
 - **`organization_id`** — overrides the `ManagedOrganizationId` request header. When omitted, `THREATLOCKER_ORG_ID` is used.
-- **`override_organization_id`** — sets the `OverrideManagedOrganizationId` header for scenarios that require both headers simultaneously.
+- **`override_organization_id`** — sets the `OverrideManagedOrganizationId` header for scenarios that require both headers simultaneously. Write tools do not accept it.
 
 > **Finding child org GUIDs:** Call `list_organizations` first — optionally with `search_text` to filter by display name — to enumerate every org this API key can target. Org GUIDs can also be read from the portal URL while switched into each child org.
 
@@ -175,12 +175,12 @@ Every tool accepts two optional parameters for targeting specific organizations 
 **Approve a request:**
 > "Approve request abc-123 at computer scope with the note 'verified vendor'."
 
-→ Calls `approval_request_permit_application` with a `PermitApplicationDto`.
+→ Calls `approval_request_permit_application` with a `PermitApplicationDto` (dry run first, then `dry_run=false` and `confirm=true`).
 
 **Schedule maintenance:**
 > "Put workstation WS-FINANCE-04 into maintenance mode for the next two hours."
 
-→ Calls `maintenance_mode_insert` with a `MaintenanceModeInsertDto`.
+→ Calls `maintenance_mode_insert` with a `MaintenanceModeInsertDto` (dry run first, then `dry_run=false` and `confirm=true`).
 
 **Manage tags:**
 > "Add `corporate-vpn.example.com` to the existing 'Corporate VPN' network tag."

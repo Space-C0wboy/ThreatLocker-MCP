@@ -12,7 +12,15 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
-from ._params import DESTRUCTIVE, READ_ONLY, WRITES
+from ..write_safety import (
+    PlannedRequest,
+    WritePlan,
+    execute_plan,
+    require_confirmation,
+    resolve_target_org,
+    target_ids,
+)
+from ._params import DESTRUCTIVE, READ_ONLY, WRITES, Confirm, DryRun, WriteOrgId
 
 
 def register(mcp: FastMCP) -> None:
@@ -52,104 +60,81 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="maintenance_mode_insert",
-        description="Add to Maintenance Schedule",
+        description="Add to Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true`.",
         annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_insert(
         body: Annotated[models.MaintenanceModeInsertDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Add to Maintenance Schedule"""
+        require_confirmation(dry_run, confirm, "maintenance_mode_insert")
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/MaintenanceMode/MaintenanceModeInsert",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
-            is_write=True,
+        plan = WritePlan(
+            tool="maintenance_mode_insert", organization_id=resolve_target_org(organization_id)
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/MaintenanceMode/MaintenanceModeInsert",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
     @mcp.tool(
         name="maintenance_mode_end_by_id",
-        description="End Maintenance Schedule",
+        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
         annotations=WRITES,
     )
     async def maintenance_mode_end_by_id(
         body: Annotated[models.MaintenanceModeEndDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
     ) -> Any:
-        """End Maintenance Schedule"""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "PATCH",
-            "/portalapi/MaintenanceMode/MaintenanceModeEndById",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
-            is_write=True,
+        plan = WritePlan(
+            tool="maintenance_mode_end_by_id", organization_id=resolve_target_org(organization_id)
         )
+        plan.add(
+            PlannedRequest(
+                "PATCH",
+                "/portalapi/MaintenanceMode/MaintenanceModeEndById",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
     @mcp.tool(
         name="maintenance_mode_update_end_date_time_for_specific_date",
-        description="Updated Maintenance Mode End Date Time. Reschedules the end time of an existing maintenance window for a specific computer without terminating it. Pass the new `maintenanceEndDate` (ISO 8601 UTC). To END maintenance immediately use `computer_update_to_finish_maintenance_mode` (by computer) or `maintenance_mode_end_by_id` (by maintenance schedule).",
+        description="Updated Maintenance Mode End Date Time. Reschedules the end time of an existing maintenance window for a specific computer without terminating it. Pass the new `maintenanceEndDate` (ISO 8601 UTC). To END maintenance immediately use `computer_update_to_finish_maintenance_mode` (by computer) or `maintenance_mode_end_by_id` (by maintenance schedule). `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true`.",
         annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_update_end_date_time_for_specific_date(
         body: Annotated[
             models.MaintenanceModeUpdateEndDateTimeDto, Field(description="Request body.")
         ],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Updated Maintenance Mode End Date Time. Reschedules the end time of an existing maintenance window for a specific computer without terminating it. Pass the new `maintenanceEndDate` (ISO 8601 UTC). To END maintenance immediately use `computer_update_to_finish_maintenance_mode` (by computer) or `maintenance_mode_end_by_id` (by maintenance schedule)."""
-        body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
-            is_write=True,
+        require_confirmation(
+            dry_run, confirm, "maintenance_mode_update_end_date_time_for_specific_date"
         )
+        body_json = body.model_dump(by_alias=True, exclude_none=True)
+        plan = WritePlan(
+            tool="maintenance_mode_update_end_date_time_for_specific_date",
+            organization_id=resolve_target_org(organization_id),
+        )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)

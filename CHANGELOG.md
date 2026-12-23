@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+- The 16 generated write tools (computer, approval request, maintenance mode, tag) now have the same safety gate as the application and policy tools. `dry_run` defaults to true, so **existing calls return a preview and change nothing until `dry_run=false` is passed**. Disabling protection, changing maintenance mode, moving a computer to another organization and permitting a request also need `confirm=true`. Executed calls are written to the audit log and return the write result wrapper (`results[].response`) instead of the bare API response. These tools no longer accept `override_organization_id`.
+
 ### Security
 - `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
 - Audit log: a write that was sent but got an unreadable response (or was cancelled) is now recorded with outcome `unknown` instead of leaving no line. Failed writes store the HTTP status and at most 200 characters of the API's text message, not the whole response body.

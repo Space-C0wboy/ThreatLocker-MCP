@@ -368,6 +368,21 @@ WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
 }
 
 
+# Write endpoints that also need confirm=true: they weaken protection, approve something, or
+# move a computer out of the organization.
+CONFIRM_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("/portalapi/Computer/ComputerDisableProtection", "post"),
+        ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"),
+        ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"),
+        ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"),
+        ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"),
+        ("/portalapi/MaintenanceMode/MaintenanceModeInsert", "post"),
+        ("/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate", "post"),
+    }
+)
+
+
 CHOSEN_ENDPOINTS: list[tuple[str, str]] = [
     # Computer (9)
     ("/portalapi/Computer/ComputerGetByAllParameters", "post"),
@@ -768,7 +783,8 @@ def generate_tools_module(
         lines.append("from .. import models")
     lines += [
         "from ..client import get_client",
-        f"from ._params import {', '.join(sorted(annotations))}",
+        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, require_confirmation, resolve_target_org, target_ids",
+        f"from ._params import Confirm, DryRun, WriteOrgId, {', '.join(sorted(annotations))}",
         "",
         "",
         "def register(mcp: FastMCP) -> None:",
@@ -868,6 +884,35 @@ def generate_tools_module(
                 )
             body_arg = body_schema_ref
 
+        # Writes go through write_safety: no org override header, dry run by default.
+        if (path, method) in WRITE_ENDPOINTS:
+            needs_confirm = (path, method) in CONFIRM_ENDPOINTS
+            args = required_args + [
+                "        organization_id: WriteOrgId = None",
+                "        dry_run: DryRun = True",
+            ]
+            gate_note = (
+                " `dry_run` defaults to TRUE and returns the exact request without sending it;"
+                " pass dry_run=false to execute."
+            )
+            confirm_line = ""
+            if needs_confirm:
+                args.append("        confirm: Confirm = False")
+                gate_note += " Executing also requires `confirm=true`."
+                confirm_line = f"        require_confirmation(dry_run, confirm, {func_name!r})\n"
+            exclude_none = (path, method) not in SEND_FULL_BODY_OVERRIDES
+            description = first_line[: 3999 - len(gate_note)].rstrip(".") + "." + gate_note
+            lines.append(
+                f'    @mcp.tool(name="{func_name}", description={description!r}, annotations={WRITE_ENDPOINTS[(path, method)]})\n'
+                f"    async def {func_name}(\n" + ",\n".join(args) + ",\n    ) -> Any:\n"
+                f"{confirm_line}"
+                f"        body_json = body.model_dump(by_alias=True, exclude_none={exclude_none})\n"
+                f'        plan = WritePlan(tool="{func_name}", organization_id=resolve_target_org(organization_id))\n'
+                f'        plan.add(PlannedRequest("{method.upper()}", "{path}", json=body_json, target_id=target_ids(body_json)))\n'
+                "        return await execute_plan(plan, dry_run=dry_run)\n\n"
+            )
+            continue
+
         # Org override is always optional
         optional_args.append(
             '        organization_id: Annotated[str | None, Field(description="Override the default organization (ManagedOrganizationId header).", default=None)] = None'
@@ -920,8 +965,6 @@ def generate_tools_module(
         if body_arg:
             call_kwargs.append("json=body_json")
         call_kwargs.append("extra_headers=extra_headers or None")
-        if (path, method) in WRITE_ENDPOINTS:
-            call_kwargs.append("is_write=True")
         call_kwargs_str = ", ".join(call_kwargs)
 
         body_lines = []
