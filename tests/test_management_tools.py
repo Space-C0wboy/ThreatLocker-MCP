@@ -360,6 +360,7 @@ async def test_application_update_remove_rule_includes_rule_conditions(tools, ht
     )
     result = await tools(
         "application_update",
+        organization_id=OTHER_ORG,
         application_id=APP_ID,
         remove_rule_ids=[42],
         dry_run=True,
@@ -384,7 +385,13 @@ async def test_application_update_unknown_rule_id_blocks(tools, httpx_mock):
     httpx_mock.add_response(method="GET", url=APP_GET_URL, json=_app_payload())
     httpx_mock.add_response(method="GET", url=RULES_URL, json=[{"applicationFileId": 1}])
     with pytest.raises(write_safety.WriteBlocked, match=r"\[99\]"):
-        await tools("application_update", application_id=APP_ID, remove_rule_ids=[99], confirm=True)
+        await tools(
+            "application_update",
+            organization_id=OTHER_ORG,
+            application_id=APP_ID,
+            remove_rule_ids=[99],
+            confirm=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -397,6 +404,7 @@ async def test_bulk_sha256_dry_run_plans_batches_and_skips_existing(tools, httpx
     httpx_mock.add_response(method="GET", url=RULES_URL, json=[{"hash": SHA_C, "isHashOnly": True}])
     result = await tools(
         "application_add_sha256_bulk",
+        organization_id=OTHER_ORG,
         application_id=APP_ID,
         sha256_list=[SHA_A, SHA_B, SHA_C, SHA_A, "bogus"],
         batch_size=1,
@@ -427,6 +435,7 @@ async def test_bulk_sha256_live_counts_added_and_failed(tools, httpx_mock):
     httpx_mock.add_response(method="POST", url=insert_url, json={"ok": 3})
     result = await tools(
         "application_add_sha256_bulk",
+        organization_id=OTHER_ORG,
         application_id=APP_ID,
         sha256_list=[SHA_A, SHA_B, SHA_C],
         skip_existing=False,
@@ -483,7 +492,11 @@ async def test_application_delete_requires_confirm_and_builds_body(tools, httpx_
 async def test_application_delete_force_uses_confirm_endpoint(tools, httpx_mock):
     httpx_mock.add_response(method="GET", url=APP_GET_URL, json=_app_payload())
     result = await tools(
-        "application_delete", application_id=APP_ID, force_with_policies=True, confirm=True
+        "application_delete",
+        organization_id=OTHER_ORG,
+        application_id=APP_ID,
+        force_with_policies=True,
+        confirm=True,
     )
     assert result["requests"][0]["path"].endswith("/Application/ApplicationConfirmUpdateForDelete")
 
@@ -639,6 +652,7 @@ async def test_policy_set_order_updates_each_policy(tools, httpx_mock):
     httpx_mock.add_response(method="PUT", url=put_url, json={})
     result = await tools(
         "policy_set_order",
+        organization_id=OTHER_ORG,
         orders=[{"policy_id": POLICY_ID, "order_by": 1}, {"policy_id": other, "order_by": 2}],
         dry_run=False,
     )

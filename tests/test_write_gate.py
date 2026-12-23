@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from fastmcp import Client
@@ -112,3 +113,26 @@ def test_unsendable_api_key_is_refused_without_echoing_it(monkeypatch, capsys, k
     err = capsys.readouterr().err
     assert "THREATLOCKER_API_KEY contains" in err
     assert "PART1" not in err and "PART2" not in err
+
+
+# --- fetched object belongs to another organization -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "path"),
+    [
+        ("application_delete", {"application_id": "a", "confirm": True}, "Application/Application"),
+        ("application_update", {"application_id": "a", "name": "n"}, "Application/Application"),
+        ("policy_delete", {"policy_ids": ["a"], "confirm": True}, "Policy/Policy"),
+        ("policy_update", {"policy_id": "a", "name": "n"}, "Policy/Policy"),
+    ],
+)
+async def test_object_from_another_org_is_refused(mcp, httpx_mock, tool, args, path):
+    httpx_mock.add_response(
+        method="GET",
+        url=re.compile(re.escape(f"{BASE}/portalapi/{path}GetById")),
+        json={"name": "x", "organizationId": OTHER_ORG, "osType": 1},
+    )
+    with pytest.raises(ToolError, match="belongs to organization"):
+        await mcp.call_tool(tool, {**args, "dry_run": False})
+    assert [r.method for r in httpx_mock.get_requests()] == ["GET"]

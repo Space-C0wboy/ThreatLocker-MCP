@@ -28,6 +28,7 @@ from ..write_safety import (
     dry_run_result,
     execute_plan,
     require_confirmation,
+    require_same_org,
     resolve_target_org,
     send_one,
 )
@@ -87,6 +88,7 @@ async def _get_application(
             f"Application {application_id} was not found in organization {org} "
             "(ApplicationGetById only returns custom applications)."
         )
+    require_same_org("application", row_value(data, "organizationId"), org)
     return data
 
 

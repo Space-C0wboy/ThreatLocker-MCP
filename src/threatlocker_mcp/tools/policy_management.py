@@ -28,6 +28,7 @@ from ..write_safety import (
     WritePlan,
     execute_plan,
     require_confirmation,
+    require_same_org,
     resolve_target_org,
 )
 from ._params import Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
@@ -154,6 +155,7 @@ async def _get_policy(client: ThreatLockerClient, policy_id: str, org: str) -> d
     )
     if not isinstance(data, dict) or data.get("_empty_response"):
         raise WriteBlocked(f"Policy {policy_id} was not found in organization {org}.")
+    require_same_org("policy", row_value(data, "organizationId"), org)
     return data
 
 

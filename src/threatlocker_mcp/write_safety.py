@@ -89,6 +89,15 @@ def resolve_target_org(organization_id: str | None) -> str:
     return org or get_config().default_org_id
 
 
+def require_same_org(kind: str, object_org: str | None, target_org: str) -> None:
+    """Block a write to an object the API says belongs to a different organization."""
+    if object_org and object_org.lower() != target_org.lower():
+        raise WriteBlocked(
+            f"This {kind} belongs to organization {object_org}, not the target {target_org}. "
+            "Nothing was sent. Pass that organization_id explicitly to change it."
+        )
+
+
 def require_confirmation(dry_run: bool, confirm: bool, action: str) -> None:
     """Block destructive calls unless the caller passed ``confirm=True``."""
     if dry_run:

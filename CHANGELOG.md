@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `policy_insert`: `extra_fields` can no longer override the tool's own arguments (enabled flag, scope, action, logging) or set an organization id.
 - Audit log: a write that was sent but got an unreadable response (or was cancelled) is now recorded with outcome `unknown` instead of leaving no line. Failed writes store the HTTP status and at most 200 characters of the API message, never the raw response body.
 - An API key with an embedded line break, control or non-ASCII character is refused at startup; the HTTP library used to quote the key in the error text.
+- Application and policy writes are refused when the object the API returns belongs to a different organization than the one targeted. Pass its `organization_id` explicitly.
 
 ## [0.3.0] - 2026-11-22
 
