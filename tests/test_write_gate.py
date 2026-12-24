@@ -524,6 +524,8 @@ FINISH, END, RESCAN = (
         (END, {"endDateTime": "tomorrow"}),
         (END, {"endDateTime": ""}),
         (END, {"endDateTime": "20990101"}),  # not a Unix time
+        (END, {"endDateTime": "0001-01-01T00:00:00Z"}),  # unset in .NET
+        (END, {"endDateTime": "1970-01-01T00:00:00"}),
     ],
 )
 async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(

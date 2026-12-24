@@ -228,7 +228,7 @@ _CLOCK_SKEW = timedelta(minutes=5)
 
 
 def _is_past(value: Any) -> bool:
-    """Whether an ISO date is not later than now. Unreadable: False.
+    """Whether an ISO date is not later than now. Unreadable or unset: False.
 
     A date without a zone counts only once it is past in every zone, up to 12 hours behind UTC.
     """
@@ -237,6 +237,8 @@ def _is_past(value: Any) -> bool:
     try:
         when = TypeAdapter(datetime).validate_python(value)
     except ValidationError:
+        return False
+    if when.year < 2000:  # an unset .NET or Unix date, which may mean "no end"
         return False
     now = datetime.now(timezone.utc)
     if when.tzinfo is None:
