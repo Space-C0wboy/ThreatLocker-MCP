@@ -208,15 +208,23 @@ DESCRIPTION_OVERRIDES: dict[tuple[str, str], str] = {
         " (empty interpolation), suspect body-shape rather than permissions"
         " -- same root cause as the application-permit flow."
     ),
+    ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): (
+        ". `useProxyServer` is required: read the computer with"
+        " `computer_get_for_edit_by_id` first and pass its current value unless you"
+        " mean to change it."
+    ),
     ("/portalapi/Tag/TagUpdate", "post"): (
         " Updates an existing tag. `tagId` (spec-nullable) must be a valid"
         " existing tag GUID; passing an empty or omitted `tagId` may cause"
         " the server to interpret the request as a new-tag creation. Use"
         " `tag_get_dropdown_options_by_organization_id` to discover existing"
-        " tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer"
+        " tag GUIDs first, then read the tag with `tag_get_by_id`: `active` and"
+        " `tagType` are required, so pass the tag's current values unless you mean"
+        " to change them. `tagType` enum (verify against tenant): 1=Computer"
         " tag, 2=Application tag, 3=Network tag. Sending one of"
         " `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not"
-        " merges) that list for the tag. NOT YET LIVE-TESTED -- verify"
+        " merges) that list for the tag, so include the current entries."
+        " NOT YET LIVE-TESTED -- verify"
         " behaviour against the dev tenant before relying on it."
     ),
 }
@@ -275,6 +283,15 @@ PROPERTY_FIELD_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             "type": "list[ParamsFieldsDto]",
             "default": "default_factory=list",
         },
+    },
+    # Updates send these even when the caller left them out, and the spec default would switch
+    # the tag or the proxy off. Required, so the caller has to say what the value is.
+    "TagDto": {
+        "active": {"type": "bool", "default": "default=..."},
+        "tagType": {"type": "int", "default": "default=..."},
+    },
+    "ComputerUpdateDto": {
+        "useProxyServer": {"type": "bool", "default": "default=..."},
     },
 }
 

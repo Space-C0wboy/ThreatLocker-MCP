@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+- `tag_update` now requires `active` and `tagType`, and `computer_update_for_edit` requires `useProxyServer`. Before, leaving them out sent `false` / `0`, which could switch off a tag or a computer's proxy during an unrelated edit. Read the current values with `tag_get_by_id` / `computer_get_for_edit_by_id` and pass them.
+
 ### Security
 - `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and `application_update` now need `confirm=true` with `dry_run=false` when the API returns the application or policy with an all-zero organization id, because it may be global. Before, the change was sent first and the warning came with the result. When the API returns no organization id, the result now notes that the owner could not be checked.
 

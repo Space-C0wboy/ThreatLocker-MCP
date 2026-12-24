@@ -95,7 +95,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="computer_update_for_edit",
-        description="Update Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        description="Update Computer. `useProxyServer` is required: read the computer with `computer_get_for_edit_by_id` first and pass its current value unless you mean to change it. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
         annotations=DESTRUCTIVE,
     )
     async def computer_update_for_edit(

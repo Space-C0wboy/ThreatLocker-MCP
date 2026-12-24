@@ -95,7 +95,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="tag_update",
-        description="Update Tag. Updates an existing tag. `tagId` (spec-nullable) must be a valid existing tag GUID; passing an empty or omitted `tagId` may cause the server to interpret the request as a new-tag creation. Use `tag_get_dropdown_options_by_organization_id` to discover existing tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer tag, 2=Application tag, 3=Network tag. Sending one of `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not merges) that list for the tag. NOT YET LIVE-TESTED -- verify behaviour against the dev tenant before relying on it. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        description="Update Tag. Updates an existing tag. `tagId` (spec-nullable) must be a valid existing tag GUID; passing an empty or omitted `tagId` may cause the server to interpret the request as a new-tag creation. Use `tag_get_dropdown_options_by_organization_id` to discover existing tag GUIDs first, then read the tag with `tag_get_by_id`: `active` and `tagType` are required, so pass the tag's current values unless you mean to change them. `tagType` enum (verify against tenant): 1=Computer tag, 2=Application tag, 3=Network tag. Sending one of `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not merges) that list for the tag, so include the current entries. NOT YET LIVE-TESTED -- verify behaviour against the dev tenant before relying on it. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
         annotations=DESTRUCTIVE,
     )
     async def tag_update(

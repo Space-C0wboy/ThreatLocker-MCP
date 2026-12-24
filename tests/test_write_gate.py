@@ -23,6 +23,9 @@ OTHER_ORG = "22222222-2222-2222-2222-222222222222"
 UNSET_ORG = "00000000-0000-0000-0000-000000000000"
 POLICY_INSERT_URL = f"{BASE}/portalapi/Policy/PolicyInsert"
 NEW_POLICY = {"name": "p", "application_ids": ["a"], "applies_to": "organization"}
+TAG = {"tagId": "t", "active": True, "tagType": 3}
+# What tag_update and computer_update_for_edit require; the other write tools ignore it.
+REQUIRED_STATE = {"active": True, "tagType": 3, "useProxyServer": True}
 
 
 @pytest.fixture
@@ -441,7 +444,8 @@ async def body_tools(mcp, *, read_only: bool) -> list:
 @pytest.mark.parametrize("failure", ["network", 500, 503, 429])
 async def test_writes_are_resent_only_after_429(mcp, httpx_mock, monkeypatch, failure):
     monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
-    body = {"targetOrganizationId": OTHER_ORG}  # a move needs one, the rest ignore it
+    # a move needs a destination, the rest ignore it
+    body = {**REQUIRED_STATE, "targetOrganizationId": OTHER_ORG}
     writes = [(t, {"body": body}) for t in await body_tools(mcp, read_only=False)]
     assert len(writes) == 16
     writes += [(t, NEW_POLICY) for t in await mcp.list_tools() if t.name == "policy_insert"]
@@ -579,7 +583,12 @@ async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body)
 
 @pytest.mark.parametrize("tool", GENERATED_WRITES)
 async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_path, tool):
-    body = {"computerId": "c-1", "marker": "SENT-BODY", "targetOrganizationId": OTHER_ORG}
+    body = {
+        **REQUIRED_STATE,
+        "computerId": "c-1",
+        "marker": "SENT-BODY",
+        "targetOrganizationId": OTHER_ORG,
+    }
     dry = (await mcp.call_tool(tool, {"body": body})).structured_content
     assert dry["dry_run"] is True and dry["organization_id"] == ORG
     assert dry["requests"][0]["json"]["marker"] == "SENT-BODY"
@@ -596,6 +605,24 @@ async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_
     [line] = audit(tmp_path)
     assert (line["tool"], line["organization_id"], line["target_id"]) == (tool, OTHER_ORG, "c-1")
     assert "SENT-BODY" not in json.dumps(line)
+
+
+@pytest.mark.parametrize(
+    ("tool", "body", "field"),
+    [
+        ("tag_update", TAG, "active"),
+        ("tag_update", TAG, "tagType"),
+        ("computer_update_for_edit", {"computerId": "c", "useProxyServer": True}, "useProxyServer"),
+    ],
+)
+async def test_edit_never_sends_a_state_the_caller_left_out(mcp, httpx_mock, tool, body, field):
+    # These used to go out as false or 0, switching off a tag or proxy during another edit.
+    dry = await mcp.call_tool(tool, {"body": body})
+    assert dry.structured_content["requests"][0]["json"] == body
+    partial = {k: v for k, v in body.items() if k != field}
+    with pytest.raises(ToolError, match=field):
+        await mcp.call_tool(tool, {"body": partial, "dry_run": False})
+    assert httpx_mock.get_requests() == []
 
 
 async def test_audit_names_nested_targets(mcp):
@@ -617,8 +644,8 @@ COMPUTERS = {"computerDetailDtos": [{"computerId": "c-1", "organizationId": ORG}
 @pytest.mark.parametrize(
     ("tool", "body"),
     [
-        ("tag_update", {"tagId": "t", "organizationId": OTHER_ORG}),
-        ("tag_update", {"tagId": "t", "OrganizationID": OTHER_ORG}),  # API ignores key case
+        ("tag_update", {**TAG, "organizationId": OTHER_ORG}),
+        ("tag_update", {**TAG, "OrganizationID": OTHER_ORG}),  # API ignores key case
         ("computer_update_to_finish_maintenance_mode", {"organizationId": OTHER_ORG}),
         ("maintenance_mode_update_end_date_time_for_specific_date", {"organizationId": OTHER_ORG}),
         ("computer_update_maintenance_mode", {"computerDetailDto": {"organizationId": OTHER_ORG}}),
@@ -712,7 +739,7 @@ async def test_move_to_its_own_org_is_shown(mcp):
 
 
 async def test_body_org_ids_match_whatever_their_case_or_padding(mcp):
-    body = {"tagId": "t", "organizationId": f" {LETTER_ORG.upper()} "}
+    body = {**TAG, "organizationId": f" {LETTER_ORG.upper()} "}
     args = {"body": body, "organization_id": LETTER_ORG}
     dry = await mcp.call_tool("tag_update", args)
     assert "other_organizations" not in dry.structured_content["requests"][0]
@@ -727,21 +754,21 @@ async def test_target_org_is_not_listed_as_another_whatever_its_spelling(mcp):
 
 
 async def test_unset_org_in_a_body_is_ignored_in_every_spelling(mcp):
-    body = {"tagId": "t", "organizationId": f"{{{UNSET_ORG}}}"}
+    body = {**TAG, "organizationId": f"{{{UNSET_ORG}}}"}
     dry = await mcp.call_tool("tag_update", {"body": body})
     assert "other_organizations" not in dry.structured_content["requests"][0]
 
 
 async def test_key_in_an_organization_field_is_never_half_stored(mcp, httpx_mock, tmp_path):
     httpx_mock.add_response(json={"ok": True})
-    body = {"tagId": "t", "ownerOrganizationId": "x" * 60 + KEY}
+    body = {**TAG, "ownerOrganizationId": "x" * 60 + KEY}
     await mcp.call_tool("tag_update", {"body": body, "dry_run": False})
     [line] = audit(tmp_path)
     assert KEY[:4] not in json.dumps(line["other_organizations"])
 
 
 async def test_audit_target_skips_ids_that_are_not_scalars(mcp):
-    body = {"tagId": "t-7", "computerId": {"echo": "SENT-BODY"}}
+    body = {**TAG, "tagId": "t-7", "computerId": {"echo": "SENT-BODY"}}
     dry = await mcp.call_tool("tag_update", {"body": body})
     assert dry.structured_content["requests"][0]["target_id"] == "t-7"
 

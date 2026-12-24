@@ -185,7 +185,7 @@ Every read tool accepts two optional parameters for targeting specific organizat
 **Manage tags:**
 > "Add `corporate-vpn.example.com` to the existing 'Corporate VPN' network tag."
 
-→ Calls `tag_get_dropdown_options_by_organization_id` and `tag_update`.
+→ Calls `tag_get_dropdown_options_by_organization_id` to find the tag, `tag_get_by_id` to read its current entries, `active` and `tagType`, then `tag_update` with those values plus the new entry (a list that is sent replaces the old one). Dry run first, then `dry_run=false`.
 
 **Add launcher hashes to an application:**
 > "Add these 940 SHA256s to the 'Launcher' app in our lab org — show me the plan first."
