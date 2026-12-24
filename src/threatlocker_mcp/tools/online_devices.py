@@ -11,10 +11,15 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="online_devices_get_by_parameters", description="View Online Devices")
+    @mcp.tool(
+        name="online_devices_get_by_parameters",
+        description="View Online Devices",
+        annotations=READ_ONLY,
+    )
     async def online_devices_get_by_parameters(
         page_number: Annotated[int | None, Field(default=None)] = None,
         page_size: Annotated[int | None, Field(default=None)] = None,

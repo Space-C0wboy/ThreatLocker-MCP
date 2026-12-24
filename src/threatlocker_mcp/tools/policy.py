@@ -11,10 +11,11 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="policy_get_by_id", description="Get Policy by Id.")
+    @mcp.tool(name="policy_get_by_id", description="Get Policy by Id.", annotations=READ_ONLY)
     async def policy_get_by_id(
         policy_id: Annotated[str | None, Field(default=None)] = None,
         organization_id: Annotated[

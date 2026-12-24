@@ -6,6 +6,12 @@ from typing import Annotated
 
 from pydantic import Field
 
+# MCP tool annotations, so clients can tell reads from writes. "Destructive" covers anything that
+# removes or overwrites state or weakens protection.
+READ_ONLY = {"readOnlyHint": True}
+WRITES = {"readOnlyHint": False, "destructiveHint": False}
+DESTRUCTIVE = {"readOnlyHint": False, "destructiveHint": True}
+
 ReadOrgId = Annotated[
     str | None,
     Field(

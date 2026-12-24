@@ -12,12 +12,14 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ._params import READ_ONLY
 
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="system_audit_get_by_parameters",
         description="Retrieves System Audit records based on specified parameters.",
+        annotations=READ_ONLY,
     )
     async def system_audit_get_by_parameters(
         body: Annotated[models.SystemAuditParametersDto, Field(description="Request body.")],
@@ -50,6 +52,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="system_audit_get_for_health_center",
         description="Retrieves System Audit data for the Health Center, specifically focused on login attempts.",
+        annotations=READ_ONLY,
     )
     async def system_audit_get_for_health_center(
         body: Annotated[models.SystemAuditHealthCenterParams, Field(description="Request body.")],

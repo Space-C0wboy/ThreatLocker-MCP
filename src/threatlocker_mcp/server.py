@@ -8,7 +8,7 @@ import sys
 
 from fastmcp import FastMCP
 
-from .client import shutdown_client
+from .client import redact, shutdown_client
 from .config import ConfigError, get_config
 from .tools import register_all
 
@@ -21,6 +21,13 @@ def build_server() -> FastMCP:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,  # stdio transport uses stdout for the protocol
     )
+
+    def redact_record(record: logging.LogRecord) -> bool:
+        record.msg, record.args = redact(record.getMessage(), config.api_key), ()
+        return True
+
+    # httpx logs each reply's status line at INFO, and that text comes from the server.
+    logging.getLogger("httpx").addFilter(redact_record)
 
     mcp = FastMCP(
         name="threatlocker-mcp",

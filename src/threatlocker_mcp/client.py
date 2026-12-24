@@ -16,6 +16,10 @@ from .config import Config, get_config
 logger = logging.getLogger(__name__)
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+# A write is resent only after 429: the request was turned away. After a network error or a 5xx
+# it may already have been applied.
+_WRITE_RETRYABLE_STATUS_CODES = frozenset({429})
+_WRITE_UNCERTAIN = "Not retried: the change may already have been applied, check before resending. "
 _MAX_RETRIES = 3
 # Cap any server-suggested Retry-After at this value (seconds) so a misbehaving
 # upstream can't park us indefinitely.
@@ -45,6 +49,25 @@ def _parse_retry_after(header_value: str | None) -> float | None:
         when = when.replace(tzinfo=timezone.utc)
     delta = (when - datetime.now(timezone.utc)).total_seconds()
     return max(0.0, delta)
+
+
+def redact(value: Any, api_key: str) -> Any:
+    """Remove the API key, which an error message can echo back."""
+    if isinstance(value, str):
+        return value.replace(api_key, "[redacted]")
+    if isinstance(value, list):
+        return [redact(item, api_key) for item in value]
+    if isinstance(value, dict):
+        return {redact(k, api_key): redact(v, api_key) for k, v in value.items()}
+    return value
+
+
+def api_message(body: Any) -> str | None:
+    """The API's own short error text, if it sent one as text."""
+    if not isinstance(body, dict):
+        return None
+    texts = (body.get(key) for key in ("message", "error"))
+    return next((t for t in texts if isinstance(t, str) and t), None)
 
 
 class ThreatLockerAPIError(RuntimeError):
@@ -121,11 +144,14 @@ class ThreatLockerClient:
         json: Any | None = None,
         extra_headers: dict[str, str] | None = None,
         include_headers: bool = False,
+        is_write: bool = False,
     ) -> Any:
         """Send a request and return parsed JSON (or raw text if not JSON).
 
         Retries up to _MAX_RETRIES times on transient errors (network failures
         and 5xx / 429 responses) with exponential backoff (1 s, 2 s, …).
+        With ``is_write`` only 429 is retried. The caller decides, because many
+        reads here are POSTs.
 
         When ``include_headers`` is true the return value is a
         ``(payload, headers)`` tuple, where ``headers`` is a plain dict of the
@@ -141,6 +167,8 @@ class ThreatLockerClient:
         logger.debug(
             "%s %s params=%s org=%s", method, path, params, headers.get("ManagedOrganizationId")
         )
+
+        retryable = _WRITE_RETRYABLE_STATUS_CODES if is_write else _RETRYABLE_STATUS_CODES
 
         # Next sleep duration is set by the previous iteration when it decides to
         # retry — driven by Retry-After if present, else exponential backoff + jitter.
@@ -167,16 +195,23 @@ class ThreatLockerClient:
                     headers=headers,
                 )
             except httpx.HTTPError as e:
-                if attempt == _MAX_RETRIES - 1:
-                    raise ThreatLockerAPIError(0, f"Network error: {e}") from e
-                logger.warning("Network error on attempt %d: %s", attempt + 1, e)
+                if is_write or attempt == _MAX_RETRIES - 1:
+                    note = _WRITE_UNCERTAIN if is_write else ""
+                    raise ThreatLockerAPIError(
+                        0, redact(f"{note}Network error: {e}", self._config.api_key)
+                    ) from None  # a chained traceback would log the unredacted error
+                logger.warning(
+                    "Network error on attempt %d: %s",
+                    attempt + 1,
+                    redact(str(e), self._config.api_key),
+                )
                 # Exponential backoff with full jitter (AWS-style): pick uniformly
                 # from [0, base * 2^attempt] to spread out concurrent retriers.
                 next_backoff = random.uniform(0, 2**attempt)
                 continue
 
             # Retry on transient server-side errors unless this is the last attempt.
-            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES - 1:
+            if response.status_code in retryable and attempt < _MAX_RETRIES - 1:
                 logger.warning(
                     "HTTP %d on attempt %d — will retry", response.status_code, attempt + 1
                 )
@@ -187,22 +222,25 @@ class ThreatLockerClient:
                     next_backoff = random.uniform(0, 2**attempt)
                 continue
 
-            if response.status_code >= 400:
+            # Redirects are not followed, so a redirected request did not reach its endpoint.
+            if response.status_code >= 300:
                 body: Any
                 try:
                     body = response.json()
                 except ValueError:
                     body = response.text
-                message = (
-                    body.get("message") or body.get("error") or str(body)
-                    if isinstance(body, dict)
-                    else str(body)
-                )
+                body = redact(body, self._config.api_key)  # before str() escapes the key
+                message = api_message(body) or str(body)
+                if is_write and not 400 <= response.status_code < 500:
+                    message = _WRITE_UNCERTAIN + message
                 raise ThreatLockerAPIError(response.status_code, message, body)
 
-            response_headers = {k.lower(): v for k, v in response.headers.items()}
+            response_headers = redact(
+                {k.lower(): v for k, v in response.headers.items()}, self._config.api_key
+            )
 
             def _finish(payload: Any, _headers: dict[str, str] = response_headers) -> Any:
+                payload = redact(payload, self._config.api_key)
                 return (payload, _headers) if include_headers else payload
 
             if not response.content:

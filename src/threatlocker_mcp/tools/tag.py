@@ -12,10 +12,18 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ..write_safety import (
+    PlannedRequest,
+    WritePlan,
+    execute_plan,
+    resolve_target_org,
+    target_ids,
+)
+from ._params import DESTRUCTIVE, READ_ONLY, DryRun, WriteOrgId
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="tag_get_by_id", description="Get Tag by Id.")
+    @mcp.tool(name="tag_get_by_id", description="Get Tag by Id.", annotations=READ_ONLY)
     async def tag_get_by_id(
         tag_id: Annotated[str | None, Field(default=None)] = None,
         organization_id: Annotated[
@@ -46,7 +54,9 @@ def register(mcp: FastMCP) -> None:
         )
 
     @mcp.tool(
-        name="tag_get_dropdown_options_by_organization_id", description="Get Tag Dropdown Options."
+        name="tag_get_dropdown_options_by_organization_id",
+        description="Get Tag Dropdown Options.",
+        annotations=READ_ONLY,
     )
     async def tag_get_dropdown_options_by_organization_id(
         include_built_ins: bool,
@@ -85,32 +95,19 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="tag_update",
-        description="Update Tag. Updates an existing tag. `tagId` (spec-nullable) must be a valid existing tag GUID; passing an empty or omitted `tagId` may cause the server to interpret the request as a new-tag creation. Use `tag_get_dropdown_options_by_organization_id` to discover existing tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer tag, 2=Application tag, 3=Network tag. Sending one of `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not merges) that list for the tag. NOT YET LIVE-TESTED -- verify behaviour against the dev tenant before relying on it.",
+        description="Update Tag. Updates an existing tag. `tagId` (spec-nullable) must be a valid existing tag GUID; passing an empty or omitted `tagId` may cause the server to interpret the request as a new-tag creation. Use `tag_get_dropdown_options_by_organization_id` to discover existing tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer tag, 2=Application tag, 3=Network tag. Sending one of `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not merges) that list for the tag. NOT YET LIVE-TESTED -- verify behaviour against the dev tenant before relying on it. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        annotations=DESTRUCTIVE,
     )
     async def tag_update(
         body: Annotated[models.TagDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
     ) -> Any:
-        """Update Tag. Updates an existing tag. `tagId` (spec-nullable) must be a valid existing tag GUID; passing an empty or omitted `tagId` may cause the server to interpret the request as a new-tag creation. Use `tag_get_dropdown_options_by_organization_id` to discover existing tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer tag, 2=Application tag, 3=Network tag. Sending one of `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not merges) that list for the tag. NOT YET LIVE-TESTED -- verify behaviour against the dev tenant before relying on it."""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Tag/TagUpdate",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(tool="tag_update", organization_id=resolve_target_org(organization_id))
+        plan.add(
+            PlannedRequest(
+                "POST", "/portalapi/Tag/TagUpdate", json=body_json, target_id=target_ids(body_json)
+            )
         )
+        return await execute_plan(plan, dry_run=dry_run)

@@ -25,13 +25,14 @@ from ..write_safety import (
     PlannedRequest,
     WriteBlocked,
     WritePlan,
+    check_owner,
     dry_run_result,
     execute_plan,
     require_confirmation,
     resolve_target_org,
     send_one,
 )
-from ._params import Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
 
 APPLICATION_GET_BY_ID = "/portalapi/Application/ApplicationGetById"
 APPLICATION_GET_BY_PARAMETERS = "/portalapi/Application/ApplicationGetByParameters"
@@ -74,8 +75,9 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
 
 
 async def _get_application(
-    client: ThreatLockerClient, application_id: str, org: str
+    client: ThreatLockerClient, application_id: str, plan: WritePlan
 ) -> dict[str, Any]:
+    org = plan.organization_id
     data = await client.request(
         "GET",
         APPLICATION_GET_BY_ID,
@@ -87,6 +89,7 @@ async def _get_application(
             f"Application {application_id} was not found in organization {org} "
             "(ApplicationGetById only returns custom applications)."
         )
+    check_owner(plan, "application", application_id, data)
     return data
 
 
@@ -160,6 +163,7 @@ def _rules_with_notes(rules: list[ApplicationFileRule]) -> list[ApplicationFileR
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="application_list",
+        annotations=READ_ONLY,
         description=(
             "List custom (and optionally built-in) applications in an organization, paged. "
             "Use this to find an application's GUID by name before calling the other "
@@ -215,6 +219,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_files_list",
+        annotations=READ_ONLY,
         description=(
             "List an application's file rules, paged. `application_get_by_id` returns "
             "`applicationFiles: []` even for apps with ~1,000 rules — use this instead. "
@@ -272,6 +277,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_insert",
+        annotations=DESTRUCTIVE,
         description=(
             "Create a custom application (POST Application/ApplicationInsert). Required: `name` "
             "(unique per OS type). `os_type`: 1=Windows (default), 2=Mac, 3=Linux (names accepted). "
@@ -318,6 +324,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_update",
+        annotations=DESTRUCTIVE,
         description=(
             "Update a custom application: rename / change description (PUT "
             "Application/ApplicationUpdateById), add file rules (POST "
@@ -351,14 +358,14 @@ def register(mcp: FastMCP) -> None:
             require_confirmation(dry_run, confirm, "Removing application file rules")
 
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="application_update", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         current_name = row_value(current, "name") or ""
         current_description = row_value(current, "description") or ""
         os_code = int(row_value(current, "osType") or 1)
         new_name = (name or current_name).strip()
 
-        plan = WritePlan(tool="application_update", organization_id=org)
         plan.notes.append(
             f"Current application: name={current_name!r}, osType={os_code}, "
             f"description={current_description!r}."
@@ -430,6 +437,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="application_add_sha256_bulk",
+        annotations=DESTRUCTIVE,
         description=(
             "Add many SHA256 hash-only rules to an existing custom application. Validates and "
             "de-duplicates the input (64-hex), skips hashes the app already has "
@@ -456,8 +464,9 @@ def register(mcp: FastMCP) -> None:
         org = resolve_target_org(organization_id)
         valid, rejected = normalize_sha256_list(sha256_list)
 
+        plan = WritePlan(tool="application_add_sha256_bulk", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         app_name = row_value(current, "name") or ""
         os_code = int(row_value(current, "osType") or 1)
 
@@ -472,7 +481,6 @@ def register(mcp: FastMCP) -> None:
             already_present = [h for h in valid if h in existing_hashes]
             valid = [h for h in valid if h not in existing_hashes]
 
-        plan = WritePlan(tool="application_add_sha256_bulk", organization_id=org)
         for sha in valid:
             rule = ApplicationFileRule(sha256=sha, notes=notes or DEFAULT_RULE_NOTES)
             plan.add(
@@ -533,10 +541,12 @@ def register(mcp: FastMCP) -> None:
             "failed_count": len(failed),
             "failed": failed,
             "already_present": already_present,
+            "notes": plan.notes,
         }
 
     @mcp.tool(
         name="application_delete",
+        annotations=DESTRUCTIVE,
         description=(
             "Delete a custom application. Reads the app first, then POSTs "
             "Application/ApplicationUpdateForDelete (apps with no policies). If the app still has "
@@ -555,8 +565,9 @@ def register(mcp: FastMCP) -> None:
     ) -> Any:
         require_confirmation(dry_run, confirm, "Deleting an application")
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="application_delete", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, org)
+        current = await _get_application(client, application_id, plan)
         body = {
             "applications": [
                 {
@@ -572,7 +583,6 @@ def register(mcp: FastMCP) -> None:
             if force_with_policies
             else APPLICATION_UPDATE_FOR_DELETE
         )
-        plan = WritePlan(tool="application_delete", organization_id=org)
         plan.add(
             PlannedRequest(
                 "POST",

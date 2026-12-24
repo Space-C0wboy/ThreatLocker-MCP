@@ -26,11 +26,12 @@ from ..write_safety import (
     PlannedRequest,
     WriteBlocked,
     WritePlan,
+    check_owner,
     execute_plan,
     require_confirmation,
     resolve_target_org,
 )
-from ._params import Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, OverrideOrgId, ReadOrgId, WriteOrgId
 
 POLICY_GET_BY_ID = "/portalapi/Policy/PolicyGetById"
 POLICY_GET_BY_PARAMETERS = "/portalapi/Policy/PolicyGetByParameters"
@@ -82,6 +83,11 @@ _GET_ALIASES: dict[str, tuple[str, ...]] = {
     "computerGroupId": ("appliesToId",),
     "isEnabled": ("enabled", "isActive", "active"),
     "applicationIdList": ("applicationIds",),
+}
+
+# Lower-cased org ids and alternate names for checked fields; extra_fields must not smuggle them in.
+_PROTECTED_INSERT_FIELDS = {"organizationid", "organizationids"} | {
+    alias.lower() for aliases in _GET_ALIASES.values() for alias in aliases
 }
 
 # Keys returned by policy_list in compact mode (first match wins per group).
@@ -143,12 +149,16 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
     return []
 
 
-async def _get_policy(client: ThreatLockerClient, policy_id: str, org: str) -> dict[str, Any]:
+async def _get_policy(
+    client: ThreatLockerClient, policy_id: str, plan: WritePlan
+) -> dict[str, Any]:
+    org = plan.organization_id
     data = await client.request(
         "GET", POLICY_GET_BY_ID, organization_id=org, params={"policyId": policy_id}
     )
     if not isinstance(data, dict) or data.get("_empty_response"):
         raise WriteBlocked(f"Policy {policy_id} was not found in organization {org}.")
+    check_owner(plan, "policy", policy_id, data)
     return data
 
 
@@ -229,6 +239,7 @@ def _compact_policy(row: dict[str, Any], org: str) -> dict[str, Any]:
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="policy_list",
+        annotations=READ_ONLY,
         description=(
             "List Allowlisting policies with filters (POST Policy/PolicyGetByParameters, or "
             "Policy/PolicyGetForViewPoliciesByApplicationId when `application_id` is given). "
@@ -307,6 +318,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_insert",
+        annotations=DESTRUCTIVE,
         description=(
             "Create an Allowlisting policy (POST Policy/PolicyInsert). Required: `name`, "
             "`application_ids` (GUID list), `applies_to` ('organization' for entire org, or a "
@@ -315,7 +327,8 @@ def register(mcp: FastMCP) -> None:
             "`is_enabled` defaults to FALSE (policy created disabled) — pass true to enable. "
             "`add_to_top=true` places it first (orderBefore); default appends to the bottom. "
             "`extra_fields` passes through any other KB-documented PolicyInsert field verbatim "
-            "(e.g. ringfencingOptions, monitorMode, endDate). Run policies_deploy afterwards. "
+            "(e.g. ringfencingOptions, monitorMode, endDate); it cannot override "
+            "the other arguments or the target org. Run policies_deploy afterwards. "
             "`dry_run` defaults to TRUE. Writes target the configured default org unless "
             "`organization_id` is given explicitly."
         ),
@@ -351,6 +364,13 @@ def register(mcp: FastMCP) -> None:
             "allUserGroups": True,
         }
         if extra_fields:
+            protected = _PROTECTED_INSERT_FIELDS | {k.lower() for k in body} - {"allusergroups"}
+            blocked = sorted(k for k in extra_fields if k.lower() in protected)
+            if blocked:
+                raise WriteBlocked(
+                    f"extra_fields may not set {blocked}: use the tool's own arguments "
+                    "(organization_id picks the target org). Nothing was sent."
+                )
             body.update(extra_fields)
         plan = WritePlan(tool="policy_insert", organization_id=org)
         plan.add(
@@ -363,6 +383,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_update",
+        annotations=DESTRUCTIVE,
         description=(
             "Update an Allowlisting policy: rename, description, enable/disable, applies-to, "
             "application list, action, log action or order. Does a read-modify-write: GET "
@@ -401,11 +422,11 @@ def register(mcp: FastMCP) -> None:
         }
         if all(v is None for v in changes.values()):
             raise WriteBlocked("Nothing to do: pass at least one field to change.")
+        plan = WritePlan(tool="policy_update", organization_id=org)
         client = await get_client()
-        current = await _get_policy(client, policy_id, org)
+        current = await _get_policy(client, policy_id, plan)
         body, carried = build_policy_update_body(current, changes)
         body["policyId"] = policy_id
-        plan = WritePlan(tool="policy_update", organization_id=org)
         plan.add(
             PlannedRequest(
                 "PUT",
@@ -428,6 +449,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_set_order",
+        annotations=DESTRUCTIVE,
         description=(
             "Set the order number (orderBy) for one or more policies. Lower numbers are evaluated "
             "first regardless of applies-to level; negatives are not allowed. Implemented as a "
@@ -446,7 +468,7 @@ def register(mcp: FastMCP) -> None:
         client = await get_client()
         plan = WritePlan(tool="policy_set_order", organization_id=org)
         for change in orders:
-            current = await _get_policy(client, change.policy_id, org)
+            current = await _get_policy(client, change.policy_id, plan)
             body, _carried = build_policy_update_body(current, {"orderBy": change.order_by})
             body["policyId"] = change.policy_id
             plan.add(
@@ -463,6 +485,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policy_delete",
+        annotations=DESTRUCTIVE,
         description=(
             "Delete one or more Allowlisting policies in a single organization (PUT "
             "Policy/PolicyUpdateForDeleteByIds). Each policy is read first to fill the required "
@@ -479,10 +502,11 @@ def register(mcp: FastMCP) -> None:
     ) -> Any:
         require_confirmation(dry_run, confirm, "Deleting policies")
         org = resolve_target_org(organization_id)
+        plan = WritePlan(tool="policy_delete", organization_id=org)
         client = await get_client()
         items = []
         for policy_id in policy_ids:
-            current = await _get_policy(client, policy_id, org)
+            current = await _get_policy(client, policy_id, plan)
             items.append(
                 {
                     "policyId": policy_id,
@@ -491,7 +515,6 @@ def register(mcp: FastMCP) -> None:
                     "osType": int(row_value(current, "osType") or 1),
                 }
             )
-        plan = WritePlan(tool="policy_delete", organization_id=org)
         plan.add(
             PlannedRequest(
                 "PUT",
@@ -508,6 +531,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="policies_deploy",
+        annotations=DESTRUCTIVE,
         description=(
             "The portal's 'Deploy Policies' action: POST DeployPolicyQueue/DeployPolicies pushes "
             "pending policy changes to every computer in the target organization. Pass both "

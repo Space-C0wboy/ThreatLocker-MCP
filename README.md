@@ -43,17 +43,19 @@ All request bodies are typed Pydantic models (63 generated from the spec), so th
 
 The application / policy management tools wrap endpoints that ThreatLocker documents in its [PortalAPI knowledge-base articles](https://threatlocker.kb.help/portalapiapplication/) rather than in the public Swagger document (`Application/ApplicationInsert`, `ApplicationFile/*`, `Policy/PolicyInsert`, `Policy/PolicyUpdateById`, `Policy/PolicyGetByParameters`, `DeployPolicyQueue/DeployPolicies`, ...). Field names are taken from those articles verbatim.
 
-### Write safety (application / policy tools)
+### Write safety (every tool that changes something)
 
-Every tool that changes applications or policies follows the same rules:
+Every tool that changes something in ThreatLocker follows the same rules:
 
 | Rule | Behaviour |
 |------|-----------|
 | **`dry_run` defaults to `true`** | The tool returns the exact request(s) it would send (method, path, body) plus the target org, and sends nothing. Pass `dry_run=false` to execute. |
-| **Explicit org for anything but the default** | Writes go to `THREATLOCKER_ORG_ID` unless `organization_id` is given. Write tools do not accept `override_organization_id`; there is no silent fallback to another org. |
-| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. |
+| **Explicit org for anything but the default** | Writes go to `THREATLOCKER_ORG_ID` unless `organization_id` is given. Write tools do not accept `override_organization_id`; there is no silent fallback to another org. A body whose own `organizationId` (including the one on each computer or approval request) differs from the target is refused. Other org ids in it, such as a move's `targetOrganizationId`, are not refused, only listed as `other_organizations` in the dry run and audit log; a move without a `targetOrganizationId`, or with one that is all zeros or not a GUID, is refused. If the API returns an application or policy with an all-zero organization id, the result carries a warning: it may be global. |
+| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. So do `computer_disable_protection`, `computer_update_maintenance_mode`, `computer_move_to_other_organization`, `approval_request_permit_application`, `approval_request_permit_storage_approval`, `maintenance_mode_insert` and `maintenance_mode_update_end_date_time_for_specific_date`. Three more need it only for some bodies: `computer_update_baseline_rescan` with `enableLearning` true, and `computer_update_to_finish_maintenance_mode` and `maintenance_mode_end_by_id` when an end date is more than five minutes in the future or cannot be read (a date without a time zone also needs it unless it is more than 12 hours past). This is a cautious choice: how the API treats those values is not documented. |
 | **Read-modify-write** | `policy_update` / `policy_set_order` read the policy first and resend every existing setting (the API resets omitted fields); `application_update` reads the app so an omitted description is preserved. The dry run shows exactly what was carried over. |
-| **Local audit log** | Each executed write appends a JSON line (timestamp, tool, org, target id, method, path, outcome) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). API keys, headers and request bodies are never written. |
+| **Local audit log** | Each write that was sent appends a JSON line (timestamp, tool, org, target id, method, path, outcome, detail) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). Outcome `unknown` means the change may have been applied: check the portal. `detail` is a short label, which can include an object name, or the API's short error text. Headers and whole request bodies are not stored. If the file cannot be written, the server logs a warning and the write still goes out. |
+
+The API key is replaced with `[redacted]` in tool results, error messages, the audit file and the server log. Only the key exactly as written is recognised, not an encoded, escaped or re-cased copy. `LOG_LEVEL=DEBUG` turns on HTTP library logging that is not redacted. The `confirm` check on end dates covers `maintenanceEndDate`, `monitorOnlyDateTime` and `endDateTime`, not other date fields a caller adds that the API description does not declare.
 
 A rule for `application_insert` / `application_update` is a list of conditions, mirroring the portal: `full_path`, `process_path`, `created_by` and `cert` can be combined; `hash` (ThreatLocker hash) and `sha256` are standalone. Exercise new write tools against a throwaway application in a non-production org first.
 
@@ -89,7 +91,7 @@ export THREATLOCKER_BASE_URL="https://portalapi.h.threatlocker.com"
 | `THREATLOCKER_ORG_ID` | ✅ | — | Default organization GUID. Find it in the portal URL after switching into the target org. |
 | `THREATLOCKER_BASE_URL` | ✅ | — | Portal API base URL. Use the same subdomain letter shown in your portal (`.h.`, `.g.`, `.e.`, etc.) — e.g. `https://portalapi.h.threatlocker.com` |
 | `THREATLOCKER_TIMEOUT` | — | `30` | Per-request timeout in seconds |
-| `THREATLOCKER_AUDIT_LOG` | — | `~/.threatlocker-mcp/audit.jsonl` | JSON-lines audit file for every executed application / policy write |
+| `THREATLOCKER_AUDIT_LOG` | — | `~/.threatlocker-mcp/audit.jsonl` | JSON-lines audit file for writes that were sent |
 | `LOG_LEVEL` | — | `INFO` | Logging verbosity: `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `MCP_HTTP_HOST` | — | `127.0.0.1` | Bind host for the HTTP transport |
 | `MCP_HTTP_PORT` | — | `8765` | Bind port for the HTTP transport |
@@ -151,10 +153,10 @@ Fully quit Claude Desktop (tray icon → **Quit** on Windows; **⌘Q** on macOS)
 
 ## Multi-Organization Usage
 
-Every tool accepts two optional parameters for targeting specific organizations in a parent/child tenant hierarchy:
+Every read tool accepts two optional parameters for targeting specific organizations in a parent/child tenant hierarchy:
 
 - **`organization_id`** — overrides the `ManagedOrganizationId` request header. When omitted, `THREATLOCKER_ORG_ID` is used.
-- **`override_organization_id`** — sets the `OverrideManagedOrganizationId` header for scenarios that require both headers simultaneously.
+- **`override_organization_id`** — sets the `OverrideManagedOrganizationId` header for scenarios that require both headers simultaneously. Write tools do not accept it.
 
 > **Finding child org GUIDs:** Call `list_organizations` first — optionally with `search_text` to filter by display name — to enumerate every org this API key can target. Org GUIDs can also be read from the portal URL while switched into each child org.
 
@@ -173,12 +175,12 @@ Every tool accepts two optional parameters for targeting specific organizations 
 **Approve a request:**
 > "Approve request abc-123 at computer scope with the note 'verified vendor'."
 
-→ Calls `approval_request_permit_application` with a `PermitApplicationDto`.
+→ Calls `approval_request_permit_application` with a `PermitApplicationDto` (dry run first, then `dry_run=false` and `confirm=true`).
 
 **Schedule maintenance:**
 > "Put workstation WS-FINANCE-04 into maintenance mode for the next two hours."
 
-→ Calls `maintenance_mode_insert` with a `MaintenanceModeInsertDto`.
+→ Calls `maintenance_mode_insert` with a `MaintenanceModeInsertDto` (dry run first, then `dry_run=false` and `confirm=true`).
 
 **Manage tags:**
 > "Add `corporate-vpn.example.com` to the existing 'Corporate VPN' network tag."

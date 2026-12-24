@@ -12,10 +12,25 @@ from pydantic import Field
 
 from .. import models
 from ..client import get_client
+from ..write_safety import (
+    PlannedRequest,
+    WritePlan,
+    execute_plan,
+    may_lower_protection,
+    require_confirmation,
+    require_move_target,
+    resolve_target_org,
+    target_ids,
+)
+from ._params import DESTRUCTIVE, READ_ONLY, WRITES, Confirm, DryRun, WriteOrgId
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool(name="computer_get_by_all_parameters", description="Load Computers By All Parameters")
+    @mcp.tool(
+        name="computer_get_by_all_parameters",
+        description="Load Computers By All Parameters",
+        annotations=READ_ONLY,
+    )
     async def computer_get_by_all_parameters(
         body: Annotated[models.ComputerParameterDto, Field(description="Request body.")],
         organization_id: Annotated[
@@ -44,7 +59,11 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_get_for_edit_by_id", description="Get Computer Information By Id.")
+    @mcp.tool(
+        name="computer_get_for_edit_by_id",
+        description="Get Computer Information By Id.",
+        annotations=READ_ONLY,
+    )
     async def computer_get_for_edit_by_id(
         computer_id: Annotated[str | None, Field(default=None)] = None,
         organization_id: Annotated[
@@ -74,215 +93,191 @@ def register(mcp: FastMCP) -> None:
             extra_headers=extra_headers or None,
         )
 
-    @mcp.tool(name="computer_update_for_edit", description="Update Computer")
+    @mcp.tool(
+        name="computer_update_for_edit",
+        description="Update Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_update_for_edit(
         body: Annotated[models.ComputerUpdateDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
     ) -> Any:
-        """Update Computer"""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "PATCH",
-            "/portalapi/Computer/ComputerUpdateForEdit",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(
+            tool="computer_update_for_edit", organization_id=resolve_target_org(organization_id)
         )
+        plan.add(
+            PlannedRequest(
+                "PATCH",
+                "/portalapi/Computer/ComputerUpdateForEdit",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
-    @mcp.tool(name="computer_enable_protection", description="Computer Enable Protection")
+    @mcp.tool(
+        name="computer_enable_protection",
+        description="Computer Enable Protection. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
+        annotations=WRITES,
+    )
     async def computer_enable_protection(
         body: Annotated[models.ComputerEnableProtectionDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
     ) -> Any:
-        """Computer Enable Protection"""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerEnableProtection",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(
+            tool="computer_enable_protection", organization_id=resolve_target_org(organization_id)
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerEnableProtection",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
-    @mcp.tool(name="computer_disable_protection", description="Disable Computer Protection")
+    @mcp.tool(
+        name="computer_disable_protection",
+        description="Disable Computer Protection. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true`.",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_disable_protection(
         body: Annotated[models.ComputerDisabledProtectionDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Disable Computer Protection"""
+        require_confirmation(dry_run, confirm, "computer_disable_protection")
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerDisableProtection",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(
+            tool="computer_disable_protection", organization_id=resolve_target_org(organization_id)
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerDisableProtection",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
     @mcp.tool(
         name="computer_update_maintenance_mode",
-        description="Updates a device's maintenance mode settings.",
+        description="Updates a device's maintenance mode settings. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true`.",
+        annotations=DESTRUCTIVE,
     )
     async def computer_update_maintenance_mode(
         body: Annotated[
             models.ComputerUpdateMaintenanceModeDto, Field(description="Request body.")
         ],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Updates a device's maintenance mode settings."""
+        require_confirmation(dry_run, confirm, "computer_update_maintenance_mode")
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerUpdateMaintenanceMode",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(
+            tool="computer_update_maintenance_mode",
+            organization_id=resolve_target_org(organization_id),
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerUpdateMaintenanceMode",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
-    @mcp.tool(name="computer_move_to_other_organization", description="Move Computer")
+    @mcp.tool(
+        name="computer_move_to_other_organization",
+        description="Move Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true`.",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_move_to_other_organization(
         body: Annotated[models.ComputerTransferDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Move Computer"""
+        require_confirmation(dry_run, confirm, "computer_move_to_other_organization")
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerMoveToOtherOrganization",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        plan = WritePlan(
+            tool="computer_move_to_other_organization",
+            organization_id=resolve_target_org(organization_id),
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerMoveToOtherOrganization",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        require_move_target(body_json)
+        return await execute_plan(plan, dry_run=dry_run)
 
-    @mcp.tool(name="computer_update_baseline_rescan", description="Update Baseline Rescan Computer")
+    @mcp.tool(
+        name="computer_update_baseline_rescan",
+        description="Update Baseline Rescan Computer. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `enableLearning` is true.",
+        annotations=DESTRUCTIVE,
+    )
     async def computer_update_baseline_rescan(
         body: Annotated[models.ComputerRescanBaselineDto, Field(description="Request body.")],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """Update Baseline Rescan Computer"""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerUpdateBaselineRescan",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        if may_lower_protection(body_json):
+            require_confirmation(dry_run, confirm, "computer_update_baseline_rescan")
+        plan = WritePlan(
+            tool="computer_update_baseline_rescan",
+            organization_id=resolve_target_org(organization_id),
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerUpdateBaselineRescan",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)
 
     @mcp.tool(
         name="computer_update_to_finish_maintenance_mode",
-        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs.",
+        description="End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `maintenanceEndDate` or `monitorOnlyDateTime` is in the future, unreadable or recent without a time zone.",
+        annotations=DESTRUCTIVE,
     )
     async def computer_update_to_finish_maintenance_mode(
         body: Annotated[
             models.ComputerUpdateToFinishMaintenanceModeDto, Field(description="Request body.")
         ],
-        organization_id: Annotated[
-            str | None,
-            Field(
-                description="Override the default organization (ManagedOrganizationId header).",
-                default=None,
-            ),
-        ] = None,
-        override_organization_id: Annotated[
-            str | None,
-            Field(description="Optional OverrideManagedOrganizationId header.", default=None),
-        ] = None,
+        organization_id: WriteOrgId = None,
+        dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
-        """End Maintenance Mode Ends ACTIVE maintenance mode on a specific computer immediately. Distinct from `maintenance_mode_end_by_id`, which ends a SCHEDULED maintenance window (in progress or not) identified by `maintenanceModeId`. Use this when you have a `computerId` and want enforcement re-enabled now. WARNING: may break in-progress installs."""
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        extra_headers = {}
-        if override_organization_id is not None:
-            extra_headers["OverrideManagedOrganizationId"] = override_organization_id
-        client = await get_client()
-        return await client.request(
-            "POST",
-            "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
-            organization_id=organization_id,
-            json=body_json,
-            extra_headers=extra_headers or None,
+        if may_lower_protection(body_json):
+            require_confirmation(dry_run, confirm, "computer_update_to_finish_maintenance_mode")
+        plan = WritePlan(
+            tool="computer_update_to_finish_maintenance_mode",
+            organization_id=resolve_target_org(organization_id),
         )
+        plan.add(
+            PlannedRequest(
+                "POST",
+                "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
+                json=body_json,
+                target_id=target_ids(body_json),
+            )
+        )
+        return await execute_plan(plan, dry_run=dry_run)

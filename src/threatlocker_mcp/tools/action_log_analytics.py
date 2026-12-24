@@ -32,7 +32,7 @@ from ..management_models import (
     pick_fields,
     row_value,
 )
-from ._params import OverrideOrgId, ReadOrgId
+from ._params import READ_ONLY, OverrideOrgId, ReadOrgId
 
 ACTION_LOG_GET_BY_PARAMETERS_V2 = "/portalapi/ActionLog/ActionLogGetByParametersV2"
 CLIENT_PAGE_SIZE = 1000
@@ -159,6 +159,7 @@ def _build_params(
 def register(mcp: FastMCP) -> None:
     @mcp.tool(
         name="action_log_search",
+        annotations=READ_ONLY,
         description=(
             "Search the Unified Audit (POST ActionLog/ActionLogGetByParametersV2 with "
             "usenewsearch=true) with explicit paging and output shaping — use this instead of "

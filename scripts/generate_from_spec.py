@@ -342,6 +342,65 @@ HAND_WRITTEN_TOOL_MODULES: frozenset[str] = frozenset(
 )
 
 
+# Endpoints that change tenant state, mapped to the annotation constant (tools/_params.py)
+# their tool carries. Every other chosen endpoint is annotated read-only, so a new write
+# endpoint MUST be added here; tests/test_write_gate.py fails when one is missed.
+WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
+    ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerEnableProtection", "post"): "WRITES",
+    ("/portalapi/Computer/ComputerDisableProtection", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "DESTRUCTIVE",
+    ("/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForReject", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForIgnore", "post"): "DESTRUCTIVE",
+    ("/portalapi/ApprovalRequest/ApprovalRequestUpdateForTakeOwnership", "post"): "WRITES",
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"): "DESTRUCTIVE",
+    ("/portalapi/MaintenanceMode/MaintenanceModeInsert", "post"): "DESTRUCTIVE",
+    ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch"): "DESTRUCTIVE",
+    (
+        "/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate",
+        "post",
+    ): "DESTRUCTIVE",
+    ("/portalapi/Tag/TagUpdate", "post"): "DESTRUCTIVE",
+}
+
+
+# Write endpoints that also need confirm=true: they weaken protection, approve something, or
+# move a computer out of the organization.
+CONFIRM_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("/portalapi/Computer/ComputerDisableProtection", "post"),
+        ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"),
+        ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"),
+        ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"),
+        ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"),
+        ("/portalapi/MaintenanceMode/MaintenanceModeInsert", "post"),
+        ("/portalapi/MaintenanceMode/MaintenanceModeUpdateEndDateTimeForSpecificDate", "post"),
+    }
+)
+
+
+# Write endpoints that need confirm=true only for some bodies (write_safety.may_lower_protection),
+# with the condition as the tool description states it.
+CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
+    ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "`enableLearning` is true",
+    (
+        "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
+        "post",
+    ): "`maintenanceEndDate` or `monitorOnlyDateTime` is in the future, unreadable or recent without a time zone",
+    (
+        "/portalapi/MaintenanceMode/MaintenanceModeEndById",
+        "patch",
+    ): "`endDateTime` is in the future, unreadable or recent without a time zone",
+}
+
+
+MOVE_ENDPOINT = ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post")
+
+
 CHOSEN_ENDPOINTS: list[tuple[str, str]] = [
     # Computer (9)
     ("/portalapi/Computer/ComputerGetByAllParameters", "post"),
@@ -737,10 +796,13 @@ def generate_tools_module(
     needs_models = any(
         (op.get("requestBody") or {}).get("content", {}).get("application/json") for _, _, op in ops
     )
+    annotations = {WRITE_ENDPOINTS.get((path, method), "READ_ONLY") for path, method, _ in ops}
     if needs_models:
         lines.append("from .. import models")
     lines += [
         "from ..client import get_client",
+        "from ..write_safety import PlannedRequest, WritePlan, execute_plan, may_lower_protection, require_confirmation, require_move_target, resolve_target_org, target_ids",
+        f"from ._params import Confirm, DryRun, WriteOrgId, {', '.join(sorted(annotations))}",
         "",
         "",
         "def register(mcp: FastMCP) -> None:",
@@ -840,6 +902,50 @@ def generate_tools_module(
                 )
             body_arg = body_schema_ref
 
+        # Writes go through write_safety: no org override header, dry run by default.
+        if (path, method) in WRITE_ENDPOINTS:
+            needs_confirm = (path, method) in CONFIRM_ENDPOINTS
+            args = required_args + [
+                "        organization_id: WriteOrgId = None",
+                "        dry_run: DryRun = True",
+            ]
+            gate_note = (
+                " `dry_run` defaults to TRUE and returns the exact request without sending it;"
+                " pass dry_run=false to execute."
+            )
+            confirm_line = ""
+            if needs_confirm:
+                args.append("        confirm: Confirm = False")
+                gate_note += " Executing also requires `confirm=true`."
+                confirm_line = f"        require_confirmation(dry_run, confirm, {func_name!r})\n"
+            move_line = (
+                "        require_move_target(body_json)\n"
+                if (path, method) == MOVE_ENDPOINT
+                else ""
+            )
+            confirm_if_line = ""
+            if condition := CONFIRM_IF_ENDPOINTS.get((path, method)):
+                args.append("        confirm: Confirm = False")
+                gate_note += f" Executing also requires `confirm=true` when {condition}."
+                confirm_if_line = (
+                    "        if may_lower_protection(body_json):\n"
+                    f"            require_confirmation(dry_run, confirm, {func_name!r})\n"
+                )
+            exclude_none = (path, method) not in SEND_FULL_BODY_OVERRIDES
+            description = first_line[: 3999 - len(gate_note)].rstrip(".") + "." + gate_note
+            lines.append(
+                f'    @mcp.tool(name="{func_name}", description={description!r}, annotations={WRITE_ENDPOINTS[(path, method)]})\n'
+                f"    async def {func_name}(\n" + ",\n".join(args) + ",\n    ) -> Any:\n"
+                f"{confirm_line}"
+                f"        body_json = body.model_dump(by_alias=True, exclude_none={exclude_none})\n"
+                f"{confirm_if_line}"
+                f'        plan = WritePlan(tool="{func_name}", organization_id=resolve_target_org(organization_id))\n'
+                f'        plan.add(PlannedRequest("{method.upper()}", "{path}", json=body_json, target_id=target_ids(body_json)))\n'
+                f"{move_line}"
+                "        return await execute_plan(plan, dry_run=dry_run)\n\n"
+            )
+            continue
+
         # Org override is always optional
         optional_args.append(
             '        organization_id: Annotated[str | None, Field(description="Override the default organization (ManagedOrganizationId header).", default=None)] = None'
@@ -905,8 +1011,9 @@ def generate_tools_module(
             f'        return await client.request("{method.upper()}", "{path}", {call_kwargs_str})'
         )
 
+        annotation = WRITE_ENDPOINTS.get((path, method), "READ_ONLY")
         tool_block = (
-            f'    @mcp.tool(name="{func_name}", description={first_line[:4000]!r})\n'
+            f'    @mcp.tool(name="{func_name}", description={first_line[:4000]!r}, annotations={annotation})\n'
             f"    async def {func_name}(\n"
             f"{sig},\n"
             f"    ) -> Any:\n"
