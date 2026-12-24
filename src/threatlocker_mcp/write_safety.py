@@ -16,7 +16,8 @@ is not listed as read-only lacks the gate. The same three rules apply everywhere
    starting or extending maintenance mode and moving a computer to another
    organization additionally require ``confirm=True`` when ``dry_run=False``.
    Ending maintenance and rescanning need it only for some bodies, see
-   ``may_lower_protection``.
+   ``may_lower_protection``; changing an application or policy that may be global
+   needs it too, see ``check_owner``.
 
 Every write that was sent is appended to a local JSON-lines audit file. A line
 holds ids, a short label (which can include an object name) and, on failure, the
@@ -163,13 +164,33 @@ def require_same_org(kind: str, object_org: Any, target_org: str) -> None:
         )
 
 
-def check_owner(plan: WritePlan, kind: str, object_id: str, data: dict[str, Any]) -> None:
-    """Block a fetched object of another organization; warn when its organization is all zeros.
+def check_owner(
+    plan: WritePlan,
+    kind: str,
+    object_id: str,
+    data: dict[str, Any],
+    *,
+    dry_run: bool,
+    confirm: bool,
+) -> None:
+    """Block a fetched object of another organization; one that may be global needs ``confirm``.
 
     An all-zero id is dropped from ``data``, so callers treat it like a missing one.
     """
-    for key in [k for k in data if k.lower() == "organizationid"]:
+    keys = [k for k in data if k.lower() == "organizationid"]
+    if all(data[key] in (None, "") for key in keys):
+        plan.notes.append(
+            f"The API returned {kind} {object_id} without an organization id, so its owner "
+            "could not be checked against the target organization."
+        )
+    for key in keys:
         if _org_key(data[key]) == _UNSET_ORG:
+            require_confirmation(
+                dry_run,
+                confirm,
+                f"The API returned {kind} {object_id} with an organization id of all zeros, so it "
+                "may be global and this write could affect every organization. Changing it",
+            )
             del data[key]
             plan.notes.append(
                 f"WARNING: the API returned {kind} {object_id} with an organization id of all "

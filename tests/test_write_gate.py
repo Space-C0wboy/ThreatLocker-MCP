@@ -342,12 +342,31 @@ async def test_all_zero_org_counts_as_missing_and_is_flagged(mcp, httpx_mock, to
     answer_with_org(httpx_mock, UNSET_ORG)
     if tool == "application_add_sha256_bulk":
         args = {**args, "skip_existing": False}
-    result = await mcp.call_tool(tool, {**args, "dry_run": dry_run})
+    result = await mcp.call_tool(tool, {**args, "dry_run": dry_run, "confirm": True})
     notes = json.dumps(result.structured_content["notes"])
     assert "all zeros" in notes and "every organization" in notes
     sent = [r for r in httpx_mock.get_requests() if r.method != "GET"]
     assert bool(sent) != dry_run
     assert all(UNSET_ORG.encode() not in r.content for r in sent)
+
+
+# The two deletes always need confirm and refuse before they read anything.
+@pytest.mark.parametrize(("tool", "args"), [w for w in FETCHING_WRITES if "confirm" not in w[1]])
+async def test_possibly_global_object_is_not_changed_without_confirm(mcp, httpx_mock, tool, args):
+    answer_with_org(httpx_mock, UNSET_ORG)
+    with pytest.raises(ToolError, match="confirm=true"):
+        await mcp.call_tool(tool, {**args, "dry_run": False})
+    assert [r for r in httpx_mock.get_requests() if r.method != "GET"] == []
+
+
+@pytest.mark.parametrize("found", [{}, {"organizationId": None}, {"OrganizationId": ""}])
+@pytest.mark.parametrize(("tool", "args"), FETCHING_WRITES)
+async def test_object_without_an_org_is_noted(mcp, httpx_mock, tool, args, found):
+    httpx_mock.add_response(method="GET", json={"name": "x", **found}, is_reusable=True)
+    if tool == "application_add_sha256_bulk":
+        args = {**args, "skip_existing": False}
+    result = await mcp.call_tool(tool, args)
+    assert "without an organization id" in json.dumps(result.structured_content["notes"])
 
 
 # --- every tool is classified ----------------------------------------------------
@@ -477,6 +496,8 @@ MAY_NEED_CONFIRM = {
     "computer_update_to_finish_maintenance_mode",
     "maintenance_mode_end_by_id",
 }
+# These ask for confirm only when the object they read may be global.
+GLOBAL_NEEDS_CONFIRM = {"application_add_sha256_bulk", "policy_set_order", "policy_update"}
 GENERATED_WRITES = sorted(
     NON_DESTRUCTIVE_WRITES
     | MAY_NEED_CONFIRM
@@ -496,7 +517,8 @@ async def test_every_tool_not_listed_read_only_has_the_gate(mcp):
     assert sorted(n for n, p in writes.items() if "dry_run" not in p) == []
     assert all(p["dry_run"]["default"] is True for p in writes.values())
     assert sorted(n for n, p in writes.items() if "override_organization_id" in p) == []
-    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM | MAY_NEED_CONFIRM
+    may_need = MAY_NEED_CONFIRM | GLOBAL_NEEDS_CONFIRM
+    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM | may_need
 
 
 def from_now(**delta) -> datetime:

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and `application_update` now need `confirm=true` with `dry_run=false` when the API returns the application or policy with an all-zero organization id, because it may be global. Before, the change was sent first and the warning came with the result. When the API returns no organization id, the result now notes that the owner could not be checked.
+
 ## [0.4.0] - 2026-12-24
 
 ### Changed (breaking)

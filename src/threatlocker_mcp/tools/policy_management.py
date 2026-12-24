@@ -150,7 +150,7 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
 
 
 async def _get_policy(
-    client: ThreatLockerClient, policy_id: str, plan: WritePlan
+    client: ThreatLockerClient, policy_id: str, plan: WritePlan, *, dry_run: bool, confirm: bool
 ) -> dict[str, Any]:
     org = plan.organization_id
     data = await client.request(
@@ -158,7 +158,7 @@ async def _get_policy(
     )
     if not isinstance(data, dict) or data.get("_empty_response"):
         raise WriteBlocked(f"Policy {policy_id} was not found in organization {org}.")
-    check_owner(plan, "policy", policy_id, data)
+    check_owner(plan, "policy", policy_id, data, dry_run=dry_run, confirm=confirm)
     return data
 
 
@@ -392,7 +392,8 @@ def register(mcp: FastMCP) -> None:
             "always sent). The dry run shows the merged body and which fields were carried over — "
             "review it before executing. `applies_to`: 'organization' or a group/computer GUID. "
             "`action`: permit | deny | permit_with_ringfencing (or 1/2/6). Run policies_deploy "
-            "afterwards. `dry_run` defaults to TRUE. Writes target the configured default org "
+            "afterwards. A policy that may be global (all-zero organization id) needs "
+            "`confirm=true`. `dry_run` defaults to TRUE. Writes target the configured default org "
             "unless `organization_id` is given explicitly."
         ),
     )
@@ -408,6 +409,7 @@ def register(mcp: FastMCP) -> None:
         order_by: Annotated[int | None, Field(default=None, ge=0)] = None,
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         org = resolve_target_org(organization_id)
         changes: dict[str, Any] = {
@@ -424,7 +426,7 @@ def register(mcp: FastMCP) -> None:
             raise WriteBlocked("Nothing to do: pass at least one field to change.")
         plan = WritePlan(tool="policy_update", organization_id=org)
         client = await get_client()
-        current = await _get_policy(client, policy_id, plan)
+        current = await _get_policy(client, policy_id, plan, dry_run=dry_run, confirm=confirm)
         body, carried = build_policy_update_body(current, changes)
         body["policyId"] = policy_id
         plan.add(
@@ -455,6 +457,7 @@ def register(mcp: FastMCP) -> None:
             "first regardless of applies-to level; negatives are not allowed. Implemented as a "
             "read-modify-write per policy (GET Policy/PolicyGetById → PUT Policy/PolicyUpdateById "
             "with the new orderBy and every other field preserved). Run policies_deploy afterwards. "
+            "A policy that may be global (all-zero organization id) needs `confirm=true`. "
             "`dry_run` defaults to TRUE. Writes target the configured default org unless "
             "`organization_id` is given explicitly."
         ),
@@ -463,12 +466,15 @@ def register(mcp: FastMCP) -> None:
         orders: Annotated[list[PolicyOrderChange], Field(min_length=1)],
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         org = resolve_target_org(organization_id)
         client = await get_client()
         plan = WritePlan(tool="policy_set_order", organization_id=org)
         for change in orders:
-            current = await _get_policy(client, change.policy_id, plan)
+            current = await _get_policy(
+                client, change.policy_id, plan, dry_run=dry_run, confirm=confirm
+            )
             body, _carried = build_policy_update_body(current, {"orderBy": change.order_by})
             body["policyId"] = change.policy_id
             plan.add(
@@ -506,7 +512,7 @@ def register(mcp: FastMCP) -> None:
         client = await get_client()
         items = []
         for policy_id in policy_ids:
-            current = await _get_policy(client, policy_id, plan)
+            current = await _get_policy(client, policy_id, plan, dry_run=dry_run, confirm=confirm)
             items.append(
                 {
                     "policyId": policy_id,

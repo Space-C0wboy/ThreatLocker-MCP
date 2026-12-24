@@ -75,7 +75,12 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
 
 
 async def _get_application(
-    client: ThreatLockerClient, application_id: str, plan: WritePlan
+    client: ThreatLockerClient,
+    application_id: str,
+    plan: WritePlan,
+    *,
+    dry_run: bool,
+    confirm: bool,
 ) -> dict[str, Any]:
     org = plan.organization_id
     data = await client.request(
@@ -89,7 +94,7 @@ async def _get_application(
             f"Application {application_id} was not found in organization {org} "
             "(ApplicationGetById only returns custom applications)."
         )
-    check_owner(plan, "application", application_id, data)
+    check_owner(plan, "application", application_id, data, dry_run=dry_run, confirm=confirm)
     return data
 
 
@@ -333,6 +338,7 @@ def register(mcp: FastMCP) -> None:
             "rule). The current app is read first so an omitted `description` is preserved rather "
             "than wiped. Each rule is a list of conditions (full_path / process_path / created_by / "
             "cert combinable; hash or sha256 standalone). Removing rules requires `confirm=true`. "
+            "So does changing an application that may be global (all-zero organization id). "
             "`dry_run` defaults to TRUE and returns every request that would be sent. Writes target "
             "the configured default org unless `organization_id` is given explicitly."
         ),
@@ -360,7 +366,9 @@ def register(mcp: FastMCP) -> None:
         org = resolve_target_org(organization_id)
         plan = WritePlan(tool="application_update", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, plan)
+        current = await _get_application(
+            client, application_id, plan, dry_run=dry_run, confirm=confirm
+        )
         current_name = row_value(current, "name") or ""
         current_description = row_value(current, "description") or ""
         os_code = int(row_value(current, "osType") or 1)
@@ -443,7 +451,8 @@ def register(mcp: FastMCP) -> None:
             "de-duplicates the input (64-hex), skips hashes the app already has "
             "(`skip_existing`, default true), then sends one ApplicationFileInsert per hash in "
             "concurrent batches of `batch_size` (default 25) and reports added / failed / skipped "
-            "counts. Up to 5,000 hashes per call. `dry_run` defaults to TRUE and returns the batch "
+            "counts. Up to 5,000 hashes per call. An application that may be global (all-zero "
+            "organization id) needs `confirm=true`. `dry_run` defaults to TRUE and returns the batch "
             "plan plus a sample request without sending. Writes target the configured default org "
             "unless `organization_id` is given explicitly."
         ),
@@ -460,13 +469,16 @@ def register(mcp: FastMCP) -> None:
         ),
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         org = resolve_target_org(organization_id)
         valid, rejected = normalize_sha256_list(sha256_list)
 
         plan = WritePlan(tool="application_add_sha256_bulk", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, plan)
+        current = await _get_application(
+            client, application_id, plan, dry_run=dry_run, confirm=confirm
+        )
         app_name = row_value(current, "name") or ""
         os_code = int(row_value(current, "osType") or 1)
 
@@ -567,7 +579,9 @@ def register(mcp: FastMCP) -> None:
         org = resolve_target_org(organization_id)
         plan = WritePlan(tool="application_delete", organization_id=org)
         client = await get_client()
-        current = await _get_application(client, application_id, plan)
+        current = await _get_application(
+            client, application_id, plan, dry_run=dry_run, confirm=confirm
+        )
         body = {
             "applications": [
                 {
