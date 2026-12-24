@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 
+import fastmcp
 from fastmcp import FastMCP
 
 from .client import redact, shutdown_client
@@ -82,7 +83,15 @@ def main() -> int:
             host = args.host or config.http_host
             port = args.port or config.http_port
             # FastMCP's HTTP transport is "streamable-http" (modern spec).
-            mcp.run(transport="http", host=host, port=port)
+            # fastmcp before 4.2.9 checks no Host or Origin by default, so a web page could
+            # reach this server through DNS rebinding. A value the operator set still wins.
+            configured = "http_host_origin_protection" in fastmcp.settings.model_fields_set
+            mcp.run(
+                transport="http",
+                host=host,
+                port=port,
+                host_origin_protection=None if configured else "auto",
+            )
     finally:
         # Best-effort shutdown of the shared HTTP client. FastMCP has already
         # closed its event loop by the time we get here, so we run shutdown in

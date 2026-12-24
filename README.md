@@ -108,7 +108,7 @@ By default the server runs in **stdio** mode (the transport MCP clients like Cla
 threatlocker-mcp --transport http --port 8765
 ```
 
-**Behind a reverse proxy or tunnel?** From fastmcp 4.2.9 (installed on Python 3.11+), an HTTP server bound to `127.0.0.1` or `localhost` refuses requests whose `Host` names another host with a `421` (a foreign `Origin` gets a `403`). If a proxy or tunnel (Caddy, ngrok, Cloudflare Tunnel) forwards its public hostname, allow it: `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`.
+**Behind a reverse proxy or tunnel?** Requests that arrive on a loopback address (`127.0.0.1`, `localhost`), also when the server is bound to `0.0.0.0`, are refused with a `421` if their `Host` names another host, and with a `403` if their `Origin` is foreign. This stops a web page from reaching the server through DNS rebinding. If a proxy or tunnel (Caddy, ngrok, Cloudflare Tunnel) forwards its public hostname, allow it: `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`. `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` overrides the default: `true` checks every request, `false` turns the check off.
 
 ## Editor Integration
 
