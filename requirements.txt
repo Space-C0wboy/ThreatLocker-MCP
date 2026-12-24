@@ -29,7 +29,7 @@ beartype==0.23.1
     # via py-key-value-aio
 cachetools==7.3.3
     # via py-key-value-aio
-caio==0.12.10
+caio==1.0.0
     # via aiofile
 certifi==2026.10.23
     # via
