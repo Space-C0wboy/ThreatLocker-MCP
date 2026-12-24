@@ -915,6 +915,46 @@ async def test_action_log_search_client_side_folder_aggregate(tools, httpx_mock,
     ]
 
 
+@pytest.mark.parametrize("mode", ["server", "client"])
+@pytest.mark.parametrize(
+    ("name", "column", "value"),
+    [
+        ("sha256", "sha256Hash", SHA_A),
+        ("sha256", "sha256", SHA_A),
+        ("fileSize", "size", 42),
+        ("eventTime", "dateTime", "2026-11-02T00:00:00Z"),
+    ],
+)
+async def test_action_log_search_aggregate_reads_the_row_column(
+    tools, httpx_mock, mode, name, column, value
+):
+    httpx_mock.add_response(method="POST", url=AL_URL, json=[{column: value, "groupByCount": 1}])
+    result = await tools(
+        "action_log_search",
+        start_date="2026-11-01T00:00:00Z",
+        end_date="2026-11-08T00:00:00Z",
+        aggregate_by=[name],
+        aggregate_mode=mode,
+    )
+    assert result["groups"] == [{name: value, "count": 1}]
+
+
+@pytest.mark.parametrize("mode", ["server", "client"])
+async def test_action_log_search_aggregate_without_the_column_raises(tools, httpx_mock, mode):
+    args = {
+        "start_date": "2026-11-01T00:00:00Z",
+        "end_date": "2026-11-08T00:00:00Z",
+        "aggregate_by": ["riskScore"],
+        "aggregate_mode": mode,
+    }
+    httpx_mock.add_response(method="POST", url=AL_URL, json=[{"hostname": "PC-1"}])
+    with pytest.raises(Exception, match="Cannot aggregate by 'riskScore'.*hostname"):
+        await tools("action_log_search", **args)
+
+    httpx_mock.add_response(method="POST", url=AL_URL, json=[])
+    assert (await tools("action_log_search", **args))["groups"] == []
+
+
 def test_resolve_aggregates_modes():
     assert action_log_analytics.resolve_aggregates(["policyName", "hostname"], "auto") == (
         "server",

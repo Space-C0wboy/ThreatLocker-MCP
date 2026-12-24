@@ -26,6 +26,7 @@ from .. import models
 from ..client import get_client
 from ..management_models import (
     ACTION_LOG_GROUP_BY_IDS,
+    ACTION_LOG_ROW_FIELDS,
     CLIENT_SIDE_AGGREGATES,
     AggregateMode,
     folder_of,
@@ -99,17 +100,33 @@ def resolve_aggregates(names: list[str], mode: AggregateMode) -> tuple[str, list
     return "client", []
 
 
+def aggregate_columns(rows: list[dict[str, Any]], names: list[str]) -> dict[str, str]:
+    """Map each aggregate name to the row column that holds it; raise if no row has one."""
+    present = {key.lower(): key for row in rows for key in row}
+    columns: dict[str, str] = {}
+    for name in names:
+        column = CLIENT_SIDE_AGGREGATES.get(name) or ACTION_LOG_ROW_FIELDS.get(name, name)
+        # The spec does not describe grouped rows, so accept the aggregate name as well.
+        if column.lower() not in present:
+            column = name
+        if rows and column.lower() not in present:
+            raise ValueError(
+                f"Cannot aggregate by '{name}': none of the {len(rows)} returned rows has that "
+                f"column. Columns returned: {sorted(present.values())}."
+            )
+        columns[name] = column
+    return columns
+
+
 def aggregate_rows(rows: list[dict[str, Any]], names: list[str]) -> list[dict[str, Any]]:
     """Client-side group-and-count over rows; derives folder for fullPathFolder."""
+    columns = aggregate_columns(rows, names)
     counter: Counter[tuple[Any, ...]] = Counter()
     for row in rows:
         key = []
         for name in names:
-            source = CLIENT_SIDE_AGGREGATES.get(name)
-            if source:
-                key.append(folder_of(row_value(row, source)))
-            else:
-                key.append(row_value(row, name))
+            value = row_value(row, columns[name])
+            key.append(folder_of(value) if name in CLIENT_SIDE_AGGREGATES else value)
         counter[tuple(key)] += 1
     out = []
     for key, count in counter.most_common():
@@ -243,9 +260,10 @@ def register(mcp: FastMCP) -> None:
                     include_headers=True,
                 )
                 rows = _as_rows(data)
+                columns = aggregate_columns(rows, aggregate_by)
                 groups = []
                 for row in rows:
-                    entry = {name: row_value(row, name) for name in aggregate_by}
+                    entry = {name: row_value(row, columns[name]) for name in aggregate_by}
                     entry["count"] = row_value(row, "groupByCount")
                     groups.append(entry)
                 groups.sort(key=lambda g: (g["count"] is None, -(g["count"] or 0)))

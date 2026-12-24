@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
+- `action_log_search` with `aggregate_by` `sha256`, `fileSize` or `eventTime` now reads the column the API documents (`sha256Hash`, `size`, `dateTime`) instead of returning counts with a null value. When no returned row has the requested column, it now stops with an error that lists the columns that came back.
 
 ### Security
 - `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and `application_update` now need `confirm=true` with `dry_run=false` when the API returns the application or policy with an all-zero organization id, because it may be global. Before, the change was sent first and the warning came with the result. When the API returns no organization id, the result now notes that the owner could not be checked.

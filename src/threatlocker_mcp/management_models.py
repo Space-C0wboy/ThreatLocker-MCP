@@ -315,6 +315,13 @@ ACTION_LOG_GROUP_BY_IDS: dict[str, int] = {
 # over paged rows. "fullPathFolder" = directory portion of fullPath.
 CLIENT_SIDE_AGGREGATES: dict[str, str] = {"fullPathFolder": "fullPath"}
 
+# groupBys names whose column has another name in the returned rows (ActionLogDto).
+ACTION_LOG_ROW_FIELDS: dict[str, str] = {
+    "sha256": "sha256Hash",
+    "fileSize": "size",
+    "eventTime": "dateTime",
+}
+
 AggregateMode = Literal["auto", "server", "client"]
 
 
