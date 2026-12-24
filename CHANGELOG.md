@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (breaking)
 - `tag_update` now requires `active` and `tagType`, and `computer_update_for_edit` requires `useProxyServer`. Before, leaving them out sent `false` / `0`, which could switch off a tag or a computer's proxy during an unrelated edit. Read the current values with `tag_get_by_id` / `computer_get_for_edit_by_id` and pass them.
-- The server reads `.env` only from the directory it is started in, and only when `THREATLOCKER_API_KEY` is not already set in the environment. Before, it searched upward from the installed package, so a `.env` above the virtual environment or source checkout was found from any directory, and could be combined with a key from the environment. Start the server in the folder that holds the `.env`, and keep all settings in one place.
+- The server reads `.env` only from the directory it is started in, and only when `THREATLOCKER_API_KEY` is not already set in the environment. Before, it searched upward from the installed package, so a `.env` above the virtual environment or source checkout was found from any directory, and could be combined with a key from the environment. Start the server in the folder that holds the `.env`, and keep all settings in one place. If the key is in the environment and `THREATLOCKER_BASE_URL` is only in the `.env`, the file is skipped, the server falls back to `https://portalapi.g.threatlocker.com` without a warning, and the key is sent to that instance.
 
 ### Fixed
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and `application_update` now need `confirm=true` with `dry_run=false` when the API returns the application or policy with an all-zero organization id, because it may be global. Before, the change was sent first and the warning came with the result. When the API returns no organization id, the result now notes that the owner could not be checked.
-- `--transport http` now checks the `Host` and `Origin` of requests that arrive on a loopback address with every supported fastmcp version, and also when bound to `0.0.0.0`. Before, fastmcp older than 4.2.9 (always the case on Python 3.10) checked nothing, so a web page could reach the server through DNS rebinding. A proxy or tunnel on the same machine that forwards its public hostname now gets a `421` until that name is in `FASTMCP_HTTP_ALLOWED_HOSTS`; an explicit `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` is still honoured.
+- `--transport http` now checks the `Host` and `Origin` of requests that arrive on a loopback address with every supported fastmcp version, and also when bound to `0.0.0.0`. Before, fastmcp older than 4.2.9 (always the case on Python 3.10) checked nothing, so a web page could reach the server through DNS rebinding. A proxy or tunnel on the same machine that forwards its public hostname now gets a `421` until that name is in `FASTMCP_HTTP_ALLOWED_HOSTS`; an explicit `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` is still honoured. Where the check used to be off, a `FASTMCP_HTTP_ALLOWED_HOSTS` or `FASTMCP_HTTP_ALLOWED_ORIGINS` that was set but ignored is now enforced.
 
 ## [0.4.0] - 2026-12-24
 

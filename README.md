@@ -96,6 +96,8 @@ export THREATLOCKER_BASE_URL="https://portalapi.h.threatlocker.com"
 | `MCP_HTTP_HOST` | — | `127.0.0.1` | Bind host for the HTTP transport |
 | `MCP_HTTP_PORT` | — | `8765` | Bind port for the HTTP transport |
 
+**Keep all settings in one place.** When `THREATLOCKER_API_KEY` is already set in the environment, the `.env` file is skipped whole. A `THREATLOCKER_ORG_ID` that is only in the file then stops the server with an error, but a `THREATLOCKER_BASE_URL` that is only in the file is not read, and the server falls back to `https://portalapi.g.threatlocker.com` without a warning.
+
 ### Run
 
 ```bash
