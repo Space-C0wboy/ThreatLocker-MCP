@@ -1,6 +1,8 @@
 """Proves the server still builds and registers its tools after a dependency bump (no network calls)."""
 
 import asyncio
+import os
+import subprocess
 import sys
 
 import fastmcp
@@ -36,6 +38,40 @@ def test_missing_api_key_fails_early(monkeypatch):
     with pytest.raises(ConfigError):
         build_server()
     config_module._config = None
+
+
+@pytest.mark.parametrize(
+    ("folder", "env_key", "expected"),
+    [
+        (".", None, "file-key https://file.test"),
+        ("child", None, "None None"),  # a .env in a parent folder is not picked up
+        (".", "env-key", "env-key None"),  # a stray .env cannot redirect a key from the environment
+    ],
+)
+def test_dotenv_is_read_from_the_launch_directory(tmp_path, folder, env_key, expected):
+    (tmp_path / ".env").write_text(
+        "THREATLOCKER_API_KEY=file-key\nTHREATLOCKER_BASE_URL=https://file.test\n"
+    )
+    (tmp_path / "child").mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("THREATLOCKER_")}
+    if env_key:
+        env["THREATLOCKER_API_KEY"] = env_key
+    # A script file, like the installed command: with `python -c` dotenv always looks in the cwd.
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import os, threatlocker_mcp.config; "
+        "print(os.getenv('THREATLOCKER_API_KEY'), os.getenv('THREATLOCKER_BASE_URL'))"
+    )
+    # A new process, because the file is read once, when the module is imported.
+    result = subprocess.run(
+        [sys.executable, str(probe)],
+        cwd=tmp_path / folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected
 
 
 @pytest.mark.parametrize(

@@ -77,7 +77,7 @@ pip install threatlocker-mcp
 
 ### Configure
 
-Set the required environment variables (or place them in a `.env` file in the directory where you launch the server):
+Set the required environment variables (or place all of them in a `.env` file in the directory where you launch the server; parent folders are not searched, and the file is ignored when `THREATLOCKER_API_KEY` is already set in the environment):
 
 ```bash
 export THREATLOCKER_API_KEY="your-api-key"

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Skipped when the key is already set, so a .env in someone else's folder cannot redirect that key.
+if not os.getenv("THREATLOCKER_API_KEY"):
+    load_dotenv(".env")  # an explicit path: the default search starts at this file, not the cwd
 
 
 class ConfigError(RuntimeError):
