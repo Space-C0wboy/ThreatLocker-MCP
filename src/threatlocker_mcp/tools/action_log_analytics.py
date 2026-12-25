@@ -304,8 +304,11 @@ def register(mcp: FastMCP) -> None:
                 running_total = paging.get("total_items") or running_total
                 scanned.extend(rows)
                 if len(scanned) >= max_rows:
-                    truncated = len(rows) >= CLIENT_PAGE_SIZE or (
-                        running_total is not None and running_total > len(scanned)
+                    # A full last page only hints at more rows; trust the total when there is one.
+                    truncated = len(scanned) > max_rows or (
+                        running_total > max_rows
+                        if running_total is not None
+                        else len(rows) >= CLIENT_PAGE_SIZE
                     )
                     scanned = scanned[:max_rows]
                     break

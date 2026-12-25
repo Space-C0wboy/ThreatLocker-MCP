@@ -915,6 +915,37 @@ async def test_action_log_search_client_side_folder_aggregate(tools, httpx_mock,
     ]
 
 
+@pytest.mark.parametrize(
+    ("page", "count", "total", "truncated"),
+    [
+        (4, 3, "3", True),  # rows cut from a short last page
+        (2, 2, "2", False),  # full page, but the total says that was all
+        (2, 2, "3", True),
+        (2, 2, None, True),  # no total: a full page may have more behind it
+        (2, 1, None, False),
+    ],
+)
+async def test_action_log_search_client_truncated(
+    tools, httpx_mock, monkeypatch, page, count, total, truncated
+):
+    monkeypatch.setattr(action_log_analytics, "CLIENT_PAGE_SIZE", page)
+    httpx_mock.add_response(
+        method="POST",
+        url=AL_URL,
+        headers={"totalItems": total} if total else {},
+        json=[{"fullPath": "C:\\x\\a.exe"}] * count,
+    )
+    result = await tools(
+        "action_log_search",
+        start_date="2026-11-01T00:00:00Z",
+        end_date="2026-11-08T00:00:00Z",
+        aggregate_by=["fullPathFolder"],
+        max_rows=2,
+    )
+    assert result["truncated"] is truncated
+    assert result["rows_scanned"] == min(count, 2)
+
+
 @pytest.mark.parametrize("mode", ["server", "client"])
 @pytest.mark.parametrize(
     ("name", "column", "value"),
