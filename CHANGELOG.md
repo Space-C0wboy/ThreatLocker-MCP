@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requirements.txt`. CI and releases install from `uv.lock`, so nothing tested the file, and its unmarked `pywin32` pin failed to install outside Windows. To work from a checkout, use `uv sync`.
 
 ### Fixed
+- The README example for pinning a version now pins 0.4.0. It showed 0.2.1, where the 16 generated write tools send at once, without a dry run.
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
 - `action_log_search` with `aggregate_by` `sha256`, `fileSize` or `eventTime` now reads the column the API documents (`sha256Hash`, `size`, `dateTime`) instead of returning counts with a null value. When no returned row has the requested column, it now stops with an error that lists the columns that came back.
 - The dry run and audit line now name the targets listed in `allowedApprovalRequestDtos` and `deniedApprovalRequestDtos`, and match id keys in any case. Before, such a reject or ignore was audited with `target_id: null`.
