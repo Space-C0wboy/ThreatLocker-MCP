@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -23,6 +23,9 @@ OTHER_ORG = "22222222-2222-2222-2222-222222222222"
 UNSET_ORG = "00000000-0000-0000-0000-000000000000"
 POLICY_INSERT_URL = f"{BASE}/portalapi/Policy/PolicyInsert"
 NEW_POLICY = {"name": "p", "application_ids": ["a"], "applies_to": "organization"}
+TAG = {"tagId": "t", "active": True, "tagType": 3}
+# What tag_update and computer_update_for_edit require; the other write tools ignore it.
+REQUIRED_STATE = {"active": True, "tagType": 3, "useProxyServer": True}
 
 
 @pytest.fixture
@@ -342,12 +345,31 @@ async def test_all_zero_org_counts_as_missing_and_is_flagged(mcp, httpx_mock, to
     answer_with_org(httpx_mock, UNSET_ORG)
     if tool == "application_add_sha256_bulk":
         args = {**args, "skip_existing": False}
-    result = await mcp.call_tool(tool, {**args, "dry_run": dry_run})
+    result = await mcp.call_tool(tool, {**args, "dry_run": dry_run, "confirm": True})
     notes = json.dumps(result.structured_content["notes"])
     assert "all zeros" in notes and "every organization" in notes
     sent = [r for r in httpx_mock.get_requests() if r.method != "GET"]
     assert bool(sent) != dry_run
     assert all(UNSET_ORG.encode() not in r.content for r in sent)
+
+
+# The two deletes always need confirm and refuse before they read anything.
+@pytest.mark.parametrize(("tool", "args"), [w for w in FETCHING_WRITES if "confirm" not in w[1]])
+async def test_possibly_global_object_is_not_changed_without_confirm(mcp, httpx_mock, tool, args):
+    answer_with_org(httpx_mock, UNSET_ORG)
+    with pytest.raises(ToolError, match="confirm=true"):
+        await mcp.call_tool(tool, {**args, "dry_run": False})
+    assert [r for r in httpx_mock.get_requests() if r.method != "GET"] == []
+
+
+@pytest.mark.parametrize("found", [{}, {"organizationId": None}, {"OrganizationId": ""}])
+@pytest.mark.parametrize(("tool", "args"), FETCHING_WRITES)
+async def test_object_without_an_org_is_noted(mcp, httpx_mock, tool, args, found):
+    httpx_mock.add_response(method="GET", json={"name": "x", **found}, is_reusable=True)
+    if tool == "application_add_sha256_bulk":
+        args = {**args, "skip_existing": False}
+    result = await mcp.call_tool(tool, args)
+    assert "without an organization id" in json.dumps(result.structured_content["notes"])
 
 
 # --- every tool is classified ----------------------------------------------------
@@ -387,11 +409,8 @@ READ_ONLY_TOOLS = {
     "tag_get_by_id",
     "tag_get_dropdown_options_by_organization_id",
 }
-# Writes that only restore protection or claim a request; every other write is destructive.
-NON_DESTRUCTIVE_WRITES = {
-    "approval_request_update_for_take_ownership",
-    "computer_enable_protection",
-}
+# Writes that only claim a request; every other write is destructive.
+NON_DESTRUCTIVE_WRITES = {"approval_request_update_for_take_ownership"}
 
 
 async def test_every_tool_declares_whether_it_writes(mcp):
@@ -422,7 +441,8 @@ async def body_tools(mcp, *, read_only: bool) -> list:
 @pytest.mark.parametrize("failure", ["network", 500, 503, 429])
 async def test_writes_are_resent_only_after_429(mcp, httpx_mock, monkeypatch, failure):
     monkeypatch.setattr(client_module.random, "uniform", lambda *_: 0)
-    body = {"targetOrganizationId": OTHER_ORG}  # a move needs one, the rest ignore it
+    # a move needs a destination, the rest ignore it
+    body = {**REQUIRED_STATE, "targetOrganizationId": OTHER_ORG}
     writes = [(t, {"body": body}) for t in await body_tools(mcp, read_only=False)]
     assert len(writes) == 16
     writes += [(t, NEW_POLICY) for t in await mcp.list_tools() if t.name == "policy_insert"]
@@ -467,16 +487,20 @@ NEEDS_CONFIRM = {
     "computer_disable_protection",
     "computer_move_to_other_organization",
     "computer_update_maintenance_mode",
+    "maintenance_mode_end_by_id",  # the body below has no endDateTime
     "maintenance_mode_insert",
     "maintenance_mode_update_end_date_time_for_specific_date",
     "policies_deploy",
     "policy_delete",
 }
 MAY_NEED_CONFIRM = {
+    "computer_enable_protection",
     "computer_update_baseline_rescan",
     "computer_update_to_finish_maintenance_mode",
     "maintenance_mode_end_by_id",
 }
+# These ask for confirm only when the object they read may be global.
+GLOBAL_NEEDS_CONFIRM = {"application_add_sha256_bulk", "policy_set_order", "policy_update"}
 GENERATED_WRITES = sorted(
     NON_DESTRUCTIVE_WRITES
     | MAY_NEED_CONFIRM
@@ -496,11 +520,12 @@ async def test_every_tool_not_listed_read_only_has_the_gate(mcp):
     assert sorted(n for n, p in writes.items() if "dry_run" not in p) == []
     assert all(p["dry_run"]["default"] is True for p in writes.values())
     assert sorted(n for n, p in writes.items() if "override_organization_id" in p) == []
-    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM | MAY_NEED_CONFIRM
+    may_need = MAY_NEED_CONFIRM | GLOBAL_NEEDS_CONFIRM
+    assert {n for n, p in writes.items() if "confirm" in p} == NEEDS_CONFIRM | may_need
 
 
 def from_now(**delta) -> datetime:
-    return datetime.now(timezone.utc) + timedelta(**delta)
+    return datetime.now(UTC) + timedelta(**delta)
 
 
 FINISH, END, RESCAN = (
@@ -508,6 +533,11 @@ FINISH, END, RESCAN = (
     "maintenance_mode_end_by_id",
     "computer_update_baseline_rescan",
 )
+ENABLE = "computer_enable_protection"
+
+
+def computers(*entries: dict) -> dict:
+    return {"computerDetailDtos": list(entries)}
 
 
 @pytest.mark.parametrize(
@@ -521,11 +551,17 @@ FINISH, END, RESCAN = (
         (END, {"endDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": from_now(hours=-11).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"maintenanceModeId": "m"}),  # no end date
+        (END, {"endDateTime": None}),
+        (END, {"startDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": "tomorrow"}),
         (END, {"endDateTime": ""}),
         (END, {"endDateTime": "20990101"}),  # not a Unix time
         (END, {"endDateTime": "0001-01-01T00:00:00Z"}),  # unset in .NET
         (END, {"endDateTime": "1970-01-01T00:00:00"}),
+        (ENABLE, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z", "maintenanceTypeId": 3})),
+        (ENABLE, computers({"computerId": "c"}, {"MaintenanceEndDate": "2099-01-01T00:00:00Z"})),
+        (ENABLE, {"ComputerDetailDtos": [{"maintenanceEndDate": "2099-01-01T00:00:00Z"}]}),
     ],
 )
 async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
@@ -543,11 +579,15 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
     ("tool", "body"),
     [
         (RESCAN, {"enableLearning": False}),
+        # only enable protection reads end dates from the entries
+        (RESCAN, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z"})),
         (FINISH, {"computerId": "c", "maintenanceEndDate": from_now(hours=-1).isoformat()}),
         (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
         (END, {"endDateTime": from_now(hours=-13).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
-        (END, {"startDateTime": from_now(hours=1).isoformat()}),
+        (END, {"EndDateTime": from_now(hours=-1).isoformat()}),  # API ignores key case
+        (ENABLE, computers({"computerId": "c"})),
+        (ENABLE, computers({"maintenanceEndDate": from_now(hours=-1).isoformat()})),
     ],
 )
 async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body):
@@ -557,7 +597,12 @@ async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body)
 
 @pytest.mark.parametrize("tool", GENERATED_WRITES)
 async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_path, tool):
-    body = {"computerId": "c-1", "marker": "SENT-BODY", "targetOrganizationId": OTHER_ORG}
+    body = {
+        **REQUIRED_STATE,
+        "computerId": "c-1",
+        "marker": "SENT-BODY",
+        "targetOrganizationId": OTHER_ORG,
+    }
     dry = (await mcp.call_tool(tool, {"body": body})).structured_content
     assert dry["dry_run"] is True and dry["organization_id"] == ORG
     assert dry["requests"][0]["json"]["marker"] == "SENT-BODY"
@@ -576,6 +621,24 @@ async def test_generated_write_is_gated_scoped_and_audited(mcp, httpx_mock, tmp_
     assert "SENT-BODY" not in json.dumps(line)
 
 
+@pytest.mark.parametrize(
+    ("tool", "body", "field"),
+    [
+        ("tag_update", TAG, "active"),
+        ("tag_update", TAG, "tagType"),
+        ("computer_update_for_edit", {"computerId": "c", "useProxyServer": True}, "useProxyServer"),
+    ],
+)
+async def test_edit_never_sends_a_state_the_caller_left_out(mcp, httpx_mock, tool, body, field):
+    # These used to go out as false or 0, switching off a tag or proxy during another edit.
+    dry = await mcp.call_tool(tool, {"body": body})
+    assert dry.structured_content["requests"][0]["json"] == body
+    partial = {k: v for k, v in body.items() if k != field}
+    with pytest.raises(ToolError, match=field):
+        await mcp.call_tool(tool, {"body": partial, "dry_run": False})
+    assert httpx_mock.get_requests() == []
+
+
 async def test_audit_names_nested_targets(mcp):
     body = {"computerDetailDtos": [{"computerId": "c-1"}, {"computerId": "c-2"}]}
     dry = await mcp.call_tool("computer_disable_protection", {"body": body})
@@ -585,6 +648,13 @@ async def test_audit_names_nested_targets(mcp):
     assert dry.structured_content["requests"][0]["target_id"] == "r-1,c-1"
     # Nulls survive: the permit endpoint rejects a body with them stripped.
     assert dry.structured_content["requests"][0]["json"]["policyExpirationDate"] is None
+    body = {
+        "allowedApprovalRequestDtos": [{"approvalRequestId": "r-2"}],
+        "deniedApprovalRequestDtos": [{"ApprovalRequestID": "r-3", "ComputerId": "c-3"}],
+    }
+    for tool in ("approval_request_update_for_reject", "approval_request_update_for_ignore"):
+        dry = await mcp.call_tool(tool, {"body": body})
+        assert dry.structured_content["requests"][0]["target_id"] == "r-2,r-3,c-3"
 
 
 # --- organization ids inside the body -----------------------------------------------
@@ -595,8 +665,8 @@ COMPUTERS = {"computerDetailDtos": [{"computerId": "c-1", "organizationId": ORG}
 @pytest.mark.parametrize(
     ("tool", "body"),
     [
-        ("tag_update", {"tagId": "t", "organizationId": OTHER_ORG}),
-        ("tag_update", {"tagId": "t", "OrganizationID": OTHER_ORG}),  # API ignores key case
+        ("tag_update", {**TAG, "organizationId": OTHER_ORG}),
+        ("tag_update", {**TAG, "OrganizationID": OTHER_ORG}),  # API ignores key case
         ("computer_update_to_finish_maintenance_mode", {"organizationId": OTHER_ORG}),
         ("maintenance_mode_update_end_date_time_for_specific_date", {"organizationId": OTHER_ORG}),
         ("computer_update_maintenance_mode", {"computerDetailDto": {"organizationId": OTHER_ORG}}),
@@ -642,6 +712,13 @@ async def test_body_naming_the_target_org_is_sent(mcp, httpx_mock):
     body = {"computerDetailDtos": [{"organizationId": ORG.upper()}, {"organizationId": UNSET_ORG}]}
     await mcp.call_tool("computer_enable_protection", {"body": body, "dry_run": False})
     assert len(httpx_mock.get_requests()) == 1
+
+
+async def test_storage_permit_sends_unused_objects_as_null(mcp):
+    tool = "approval_request_permit_storage_approval"
+    sent = (await mcp.call_tool(tool, {"body": {}})).structured_content["requests"][0]["json"]
+    assert sent["existingStoragePolicy"] is None and sent["newStorageDevice"] is None
+    assert {"existingStoragePolicy", "newStorageDevice"} <= sent.keys()
 
 
 @pytest.mark.parametrize("status", [200, 503])
@@ -690,7 +767,7 @@ async def test_move_to_its_own_org_is_shown(mcp):
 
 
 async def test_body_org_ids_match_whatever_their_case_or_padding(mcp):
-    body = {"tagId": "t", "organizationId": f" {LETTER_ORG.upper()} "}
+    body = {**TAG, "organizationId": f" {LETTER_ORG.upper()} "}
     args = {"body": body, "organization_id": LETTER_ORG}
     dry = await mcp.call_tool("tag_update", args)
     assert "other_organizations" not in dry.structured_content["requests"][0]
@@ -705,21 +782,21 @@ async def test_target_org_is_not_listed_as_another_whatever_its_spelling(mcp):
 
 
 async def test_unset_org_in_a_body_is_ignored_in_every_spelling(mcp):
-    body = {"tagId": "t", "organizationId": f"{{{UNSET_ORG}}}"}
+    body = {**TAG, "organizationId": f"{{{UNSET_ORG}}}"}
     dry = await mcp.call_tool("tag_update", {"body": body})
     assert "other_organizations" not in dry.structured_content["requests"][0]
 
 
 async def test_key_in_an_organization_field_is_never_half_stored(mcp, httpx_mock, tmp_path):
     httpx_mock.add_response(json={"ok": True})
-    body = {"tagId": "t", "ownerOrganizationId": "x" * 60 + KEY}
+    body = {**TAG, "ownerOrganizationId": "x" * 60 + KEY}
     await mcp.call_tool("tag_update", {"body": body, "dry_run": False})
     [line] = audit(tmp_path)
     assert KEY[:4] not in json.dumps(line["other_organizations"])
 
 
 async def test_audit_target_skips_ids_that_are_not_scalars(mcp):
-    body = {"tagId": "t-7", "computerId": {"echo": "SENT-BODY"}}
+    body = {**TAG, "tagId": "t-7", "computerId": {"echo": "SENT-BODY"}}
     dry = await mcp.call_tool("tag_update", {"body": body})
     assert dry.structured_content["requests"][0]["target_id"] == "t-7"
 

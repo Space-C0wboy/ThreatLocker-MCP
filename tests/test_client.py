@@ -380,12 +380,12 @@ def test_parse_retry_after_invalid_returns_none():
 
 def test_parse_retry_after_http_date():
     """HTTP-date format should resolve to a non-negative delta from now."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
     from email.utils import format_datetime
 
     from threatlocker_mcp.client import _parse_retry_after
 
-    future = datetime.now(timezone.utc) + timedelta(seconds=10)
+    future = datetime.now(UTC) + timedelta(seconds=10)
     value = _parse_retry_after(format_datetime(future))
     assert value is not None
     # Should be close to 10s; allow generous slack for clock skew during test.
@@ -485,6 +485,16 @@ def test_config_rejects_invalid_base_url(monkeypatch):
     from threatlocker_mcp.config import Config, ConfigError
 
     with pytest.raises(ConfigError, match="THREATLOCKER_BASE_URL"):
+        Config.from_env()
+
+
+def test_config_requires_base_url(monkeypatch):
+    monkeypatch.setenv("THREATLOCKER_API_KEY", "some-key")
+    monkeypatch.setenv("THREATLOCKER_ORG_ID", "some-org")
+    monkeypatch.delenv("THREATLOCKER_BASE_URL", raising=False)
+    from threatlocker_mcp.config import Config, ConfigError
+
+    with pytest.raises(ConfigError, match="THREATLOCKER_BASE_URL is required"):
         Config.from_env()
 
 

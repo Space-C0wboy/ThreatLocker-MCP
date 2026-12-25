@@ -208,15 +208,23 @@ DESCRIPTION_OVERRIDES: dict[tuple[str, str], str] = {
         " (empty interpolation), suspect body-shape rather than permissions"
         " -- same root cause as the application-permit flow."
     ),
+    ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): (
+        ". `useProxyServer` is required: read the computer with"
+        " `computer_get_for_edit_by_id` first and pass its current value unless you"
+        " mean to change it."
+    ),
     ("/portalapi/Tag/TagUpdate", "post"): (
         " Updates an existing tag. `tagId` (spec-nullable) must be a valid"
         " existing tag GUID; passing an empty or omitted `tagId` may cause"
         " the server to interpret the request as a new-tag creation. Use"
         " `tag_get_dropdown_options_by_organization_id` to discover existing"
-        " tag GUIDs first. `tagType` enum (verify against tenant): 1=Computer"
+        " tag GUIDs first, then read the tag with `tag_get_by_id`: `active` and"
+        " `tagType` are required, so pass the tag's current values unless you mean"
+        " to change them. `tagType` enum (verify against tenant): 1=Computer"
         " tag, 2=Application tag, 3=Network tag. Sending one of"
         " `tagItemsText` / `tagItemsIPv4` / `tagItemsIPv6` replaces (not"
-        " merges) that list for the tag. NOT YET LIVE-TESTED -- verify"
+        " merges) that list for the tag, so include the current entries."
+        " NOT YET LIVE-TESTED -- verify"
         " behaviour against the dev tenant before relying on it."
     ),
 }
@@ -276,6 +284,15 @@ PROPERTY_FIELD_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             "default": "default_factory=list",
         },
     },
+    # Updates send these even when the caller left them out, and the spec default would switch
+    # the tag or the proxy off. Required, so the caller has to say what the value is.
+    "TagDto": {
+        "active": {"type": "bool", "default": "default=..."},
+        "tagType": {"type": "int", "default": "default=..."},
+    },
+    "ComputerUpdateDto": {
+        "useProxyServer": {"type": "bool", "default": "default=..."},
+    },
 }
 
 # Per-schema property name overrides. Some spec property names are mis-cased relative
@@ -325,6 +342,9 @@ SEND_FULL_BODY_OVERRIDES: set[tuple[str, str]] = {
     # an opaque HTTP 500. Verified by diffing our failing body against the captured
     # working portal traffic on 2026-05-21.
     ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"),
+    # Not live-tested: by analogy with the permit above, and the tool description
+    # tells callers to send `null` for unused companion objects.
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"),
 }
 
 
@@ -347,7 +367,7 @@ HAND_WRITTEN_TOOL_MODULES: frozenset[str] = frozenset(
 # endpoint MUST be added here; tests/test_write_gate.py fails when one is missed.
 WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
     ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): "DESTRUCTIVE",
-    ("/portalapi/Computer/ComputerEnableProtection", "post"): "WRITES",
+    ("/portalapi/Computer/ComputerEnableProtection", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerDisableProtection", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"): "DESTRUCTIVE",
@@ -386,6 +406,10 @@ CONFIRM_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
 # Write endpoints that need confirm=true only for some bodies (write_safety.may_lower_protection),
 # with the condition as the tool description states it.
 CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
+    (
+        "/portalapi/Computer/ComputerEnableProtection",
+        "post",
+    ): "a `maintenanceEndDate` in `computerDetailDtos` is in the future, unreadable or recent without a time zone",
     ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "`enableLearning` is true",
     (
         "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",
@@ -394,8 +418,14 @@ CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
     (
         "/portalapi/MaintenanceMode/MaintenanceModeEndById",
         "patch",
-    ): "`endDateTime` is in the future, unreadable or recent without a time zone",
+    ): "`endDateTime` is missing, null, in the future, unreadable or recent without a time zone",
 }
+
+
+# Of those, the ones where leaving out `endDateTime` also needs confirm=true.
+END_DATE_REQUIRED = ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch")
+# The one whose end dates sit in the `computerDetailDtos` entries.
+ENTRY_DATES = ("/portalapi/Computer/ComputerEnableProtection", "post")
 
 
 MOVE_ENDPOINT = ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post")
@@ -927,8 +957,10 @@ def generate_tools_module(
             if condition := CONFIRM_IF_ENDPOINTS.get((path, method)):
                 args.append("        confirm: Confirm = False")
                 gate_note += f" Executing also requires `confirm=true` when {condition}."
+                required = ", end_date_required=True" if (path, method) == END_DATE_REQUIRED else ""
+                entries = ", check_entries=True" if (path, method) == ENTRY_DATES else ""
                 confirm_if_line = (
-                    "        if may_lower_protection(body_json):\n"
+                    f"        if may_lower_protection(body_json{required}{entries}):\n"
                     f"            require_confirmation(dry_run, confirm, {func_name!r})\n"
                 )
             exclude_none = (path, method) not in SEND_FULL_BODY_OVERRIDES
@@ -1044,12 +1076,16 @@ def main() -> int:
     # Walk chosen ops to find which schemas we need
     schema_seed: list[str] = []
     chosen_ops_by_tag: dict[str, list[tuple[str, str, dict]]] = defaultdict(list)
+    missing = [(p, m) for p, m in CHOSEN_ENDPOINTS if m not in spec["paths"].get(p, {})]
+    if missing:
+        # Stop before writing: a partial run would delete the tools for these endpoints.
+        for path, method in missing:
+            print(f"error: missing endpoint {method.upper()} {path}", file=sys.stderr)
+        print("error: nothing was written", file=sys.stderr)
+        return 1
+
     for path, method in CHOSEN_ENDPOINTS:
-        item = spec["paths"].get(path)
-        if not item or method not in item:
-            print(f"WARNING: missing endpoint {method.upper()} {path}", file=sys.stderr)
-            continue
-        op = item[method]
+        op = spec["paths"][path][method]
         tag = (op.get("tags") or ["Misc"])[0]
         chosen_ops_by_tag[tag].append((path, method, op))
 

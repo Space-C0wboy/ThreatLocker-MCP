@@ -15,8 +15,9 @@ is not listed as read-only lacks the gate. The same three rules apply everywhere
 3. Deploying, deleting, removing rules, approving requests, disabling protection,
    starting or extending maintenance mode and moving a computer to another
    organization additionally require ``confirm=True`` when ``dry_run=False``.
-   Ending maintenance and rescanning need it only for some bodies, see
-   ``may_lower_protection``.
+   Ending maintenance, rescanning and enabling protection need it only for some
+   bodies, see ``may_lower_protection``; changing an application or policy that may be global
+   needs it too, see ``check_owner``.
 
 Every write that was sent is appended to a local JSON-lines audit file. A line
 holds ids, a short label (which can include an object name) and, on failure, the
@@ -34,7 +35,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -163,13 +164,33 @@ def require_same_org(kind: str, object_org: Any, target_org: str) -> None:
         )
 
 
-def check_owner(plan: WritePlan, kind: str, object_id: str, data: dict[str, Any]) -> None:
-    """Block a fetched object of another organization; warn when its organization is all zeros.
+def check_owner(
+    plan: WritePlan,
+    kind: str,
+    object_id: str,
+    data: dict[str, Any],
+    *,
+    dry_run: bool,
+    confirm: bool,
+) -> None:
+    """Block a fetched object of another organization; one that may be global needs ``confirm``.
 
     An all-zero id is dropped from ``data``, so callers treat it like a missing one.
     """
-    for key in [k for k in data if k.lower() == "organizationid"]:
+    keys = [k for k in data if k.lower() == "organizationid"]
+    if all(data[key] in (None, "") for key in keys):
+        plan.notes.append(
+            f"The API returned {kind} {object_id} without an organization id, so its owner "
+            "could not be checked against the target organization."
+        )
+    for key in keys:
         if _org_key(data[key]) == _UNSET_ORG:
+            require_confirmation(
+                dry_run,
+                confirm,
+                f"The API returned {kind} {object_id} with an organization id of all zeros, so it "
+                "may be global and this write could affect every organization. Changing it",
+            )
             del data[key]
             plan.notes.append(
                 f"WARNING: the API returned {kind} {object_id} with an organization id of all "
@@ -193,8 +214,16 @@ def require_confirmation(dry_run: bool, confirm: bool, action: str) -> None:
 
 def target_ids(body: Any) -> str | None:
     """Ids of the requests, computers or tags a generated write names, for dry runs and the audit."""
-    wanted = ("approvalRequestId", "computerId", "maintenanceModeId", "tagId")
-    nested = ("approvalRequest", "approvalRequestDtos", "computerDetailDto", "computerDetailDtos")
+    # Lower-case: the API ignores key case.
+    wanted = ("approvalrequestid", "computerid", "maintenancemodeid", "tagid")
+    nested = (
+        "approvalrequest",
+        "approvalrequestdtos",
+        "allowedapprovalrequestdtos",
+        "deniedapprovalrequestdtos",
+        "computerdetaildto",
+        "computerdetaildtos",
+    )
     found: list[str] = []
 
     def collect(node: Any) -> None:
@@ -202,10 +231,15 @@ def target_ids(body: Any) -> str | None:
             for item in node:
                 collect(item)
         elif isinstance(node, dict):
-            for key in nested:
-                collect(node.get(key))
-            values = (node.get(key) for key in wanted)
-            found.extend(str(v) for v in values if v and isinstance(v, (str, int)))
+
+            def named(name: str) -> list[Any]:
+                return [v for k, v in node.items() if k.lower() == name]
+
+            for name in nested:
+                collect(named(name))
+            found.extend(
+                str(v) for name in wanted for v in named(name) if v and isinstance(v, (str, int))
+            )
 
     collect(body)
     return ",".join(dict.fromkeys(found)) or None
@@ -240,27 +274,41 @@ def _is_past(value: Any) -> bool:
         return False
     if when.year < 2000:  # an unset .NET or Unix date, which may mean "no end"
         return False
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if when.tzinfo is None:
-        return when.replace(tzinfo=timezone.utc) < now - timedelta(hours=12)
+        return when.replace(tzinfo=UTC) < now - timedelta(hours=12)
     return when <= now + _CLOCK_SKEW
 
 
-def may_lower_protection(body: dict[str, Any]) -> bool:
-    """Whether a request to end maintenance or rescan could start learning or extend a window.
+def may_lower_protection(
+    body: dict[str, Any], *, end_date_required: bool = False, check_entries: bool = False
+) -> bool:
+    """Whether a request to end maintenance, rescan or enable protection could start learning
+    or extend a window.
 
     How the API treats these values is unknown, so anything not clearly harmless counts.
+    With ``end_date_required``, a body without ``endDateTime`` counts too: a .NET server
+    would likely read it as the unset date. With ``check_entries``, the entries in
+    ``computerDetailDtos`` are checked too.
     """
-    return any(
-        bool(value) if key.lower() == "enablelearning" else not _is_past(value)
-        for key, value in body.items()
-        if key.lower() in ("enablelearning", *_END_DATES)
-    )
+    if end_date_required and not any(key.lower() == "enddatetime" for key in body):
+        return True
+    for key, value in body.items():
+        name = key.lower()
+        if name == "enablelearning" and value:
+            return True
+        if name in _END_DATES and not _is_past(value):
+            return True
+        if check_entries and name == "computerdetaildtos" and isinstance(value, list):
+            if any(isinstance(item, dict) and may_lower_protection(item) for item in value):
+                return True
+    return False
 
 
 def audit_log_path() -> Path:
     override = os.getenv(AUDIT_LOG_ENV, "").strip()
-    return Path(override) if override else _DEFAULT_AUDIT_LOG
+    # os.path, not Path.expanduser: that raises on an unknown ~user, and auditing must not.
+    return Path(os.path.expanduser(override)) if override else _DEFAULT_AUDIT_LOG
 
 
 def record_audit(
@@ -281,7 +329,7 @@ def record_audit(
         return text if len(text) <= limit else text[:limit] + "..."
 
     record = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "tool": tool,
         "organization_id": organization_id,
         "method": method,
@@ -371,25 +419,48 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
     return result
 
 
+def _partial_failure(plan: WritePlan, done: int, error: Exception) -> str:
+    """Error text for a plan that stopped at request number ``done`` (counted from 0)."""
+
+    def listed(requests: list[PlannedRequest]) -> str:
+        items = (f"{r.method} {r.path} ({r.purpose}, target {r.target_id})" for r in requests)
+        return "; ".join(items) or "none"
+
+    return redact(
+        f"Request {done + 1} of {len(plan.requests)} failed: {error}\n"
+        f"Completed: {listed(plan.requests[:done])}\n"
+        f"Failed: {listed(plan.requests[done : done + 1])}\n"
+        f"Not sent: {listed(plan.requests[done + 1 :])}\n"
+        "Do not repeat the whole call: the completed requests would be sent again.",
+        get_config().api_key,
+    )
+
+
 async def execute_plan(plan: WritePlan, *, dry_run: bool) -> dict[str, Any]:
     """Either describe the plan (dry run) or send every request in order.
 
-    Requests are sent sequentially; the first failure stops the run and the
-    partial results are included in the raised error's context via the audit
-    log. Callers that need batching semantics (bulk SHA256) implement their own
-    loop on top of :func:`send_one`.
+    Requests are sent sequentially; the first failure stops the run. In a plan of
+    more than one request, the raised error lists which were completed, which one
+    failed and which were not sent. Callers that need batching semantics (bulk
+    SHA256) implement their own loop on top of :func:`send_one`.
     """
     if dry_run:
         return dry_run_result(plan)
     results = []
     for request in plan.requests:
+        try:
+            response = await send_one(plan, request)
+        except Exception as e:
+            if len(plan.requests) == 1:
+                raise
+            raise RuntimeError(_partial_failure(plan, len(results), e)) from e
         results.append(
             {
                 "method": request.method,
                 "path": request.path,
                 "target_id": request.target_id,
                 "purpose": request.purpose or None,
-                "response": await send_one(plan, request),
+                "response": response,
             }
         )
     return {

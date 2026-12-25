@@ -7,7 +7,9 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Skipped when the key is already set, so a .env in someone else's folder cannot redirect that key.
+if not os.getenv("THREATLOCKER_API_KEY"):
+    load_dotenv(".env")  # an explicit path: the default search starts at this file, not the cwd
 
 
 class ConfigError(RuntimeError):
@@ -43,11 +45,13 @@ class Config:
         if not default_org_id:
             raise ConfigError("THREATLOCKER_ORG_ID is required (your default organization GUID).")
 
-        base_url = (
-            os.getenv("THREATLOCKER_BASE_URL", "https://portalapi.g.threatlocker.com")
-            .strip()
-            .rstrip("/")
-        )
+        # No default: a guess would send the API key to another tenant's portal instance.
+        base_url = os.getenv("THREATLOCKER_BASE_URL", "").strip().rstrip("/")
+        if not base_url:
+            raise ConfigError(
+                "THREATLOCKER_BASE_URL is required, e.g. https://portalapi.h.threatlocker.com "
+                "(use the subdomain letter shown in your portal)."
+            )
         if not base_url.startswith(("http://", "https://")):
             raise ConfigError(
                 f"THREATLOCKER_BASE_URL must start with http:// or https:// (got {base_url!r})"
