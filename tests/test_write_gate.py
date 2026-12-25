@@ -646,6 +646,13 @@ async def test_audit_names_nested_targets(mcp):
     assert dry.structured_content["requests"][0]["target_id"] == "r-1,c-1"
     # Nulls survive: the permit endpoint rejects a body with them stripped.
     assert dry.structured_content["requests"][0]["json"]["policyExpirationDate"] is None
+    body = {
+        "allowedApprovalRequestDtos": [{"approvalRequestId": "r-2"}],
+        "deniedApprovalRequestDtos": [{"ApprovalRequestID": "r-3", "ComputerId": "c-3"}],
+    }
+    for tool in ("approval_request_update_for_reject", "approval_request_update_for_ignore"):
+        dry = await mcp.call_tool(tool, {"body": body})
+        assert dry.structured_content["requests"][0]["target_id"] == "r-2,r-3,c-3"
 
 
 # --- organization ids inside the body -----------------------------------------------

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
 - `action_log_search` with `aggregate_by` `sha256`, `fileSize` or `eventTime` now reads the column the API documents (`sha256Hash`, `size`, `dateTime`) instead of returning counts with a null value. When no returned row has the requested column, it now stops with an error that lists the columns that came back.
+- The dry run and audit line now name the targets listed in `allowedApprovalRequestDtos` and `deniedApprovalRequestDtos`, and match id keys in any case. Before, such a reject or ignore was audited with `target_id: null`.
 
 ### Security
 - `maintenance_mode_end_by_id` now needs `confirm=true` with `dry_run=false` when `endDateTime` is left out or null, as it already did for the unset date `0001-01-01`: the server would likely read both the same way.

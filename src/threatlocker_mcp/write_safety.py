@@ -214,8 +214,16 @@ def require_confirmation(dry_run: bool, confirm: bool, action: str) -> None:
 
 def target_ids(body: Any) -> str | None:
     """Ids of the requests, computers or tags a generated write names, for dry runs and the audit."""
-    wanted = ("approvalRequestId", "computerId", "maintenanceModeId", "tagId")
-    nested = ("approvalRequest", "approvalRequestDtos", "computerDetailDto", "computerDetailDtos")
+    # Lower-case: the API ignores key case.
+    wanted = ("approvalrequestid", "computerid", "maintenancemodeid", "tagid")
+    nested = (
+        "approvalrequest",
+        "approvalrequestdtos",
+        "allowedapprovalrequestdtos",
+        "deniedapprovalrequestdtos",
+        "computerdetaildto",
+        "computerdetaildtos",
+    )
     found: list[str] = []
 
     def collect(node: Any) -> None:
@@ -223,10 +231,15 @@ def target_ids(body: Any) -> str | None:
             for item in node:
                 collect(item)
         elif isinstance(node, dict):
-            for key in nested:
-                collect(node.get(key))
-            values = (node.get(key) for key in wanted)
-            found.extend(str(v) for v in values if v and isinstance(v, (str, int)))
+
+            def named(name: str) -> list[Any]:
+                return [v for k, v in node.items() if k.lower() == name]
+
+            for name in nested:
+                collect(named(name))
+            found.extend(
+                str(v) for name in wanted for v in named(name) if v and isinstance(v, (str, int))
+            )
 
     collect(body)
     return ",".join(dict.fromkeys(found)) or None
