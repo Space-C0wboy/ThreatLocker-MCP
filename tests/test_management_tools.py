@@ -694,6 +694,10 @@ async def test_policy_set_order_updates_each_policy(tools, httpx_mock):
     puts = [sent_json(r) for r in httpx_mock.get_requests(method="PUT")]
     assert [(p["policyId"], p["orderBy"]) for p in puts] == [(POLICY_ID, 1), (other, 2)]
     assert all(p["name"] == "ZZ-MCP-TEST policy" for p in puts)  # everything else preserved
+    for policy_id in (POLICY_ID, other):
+        notes = [n for n in result["notes"] if n.startswith(f"{policy_id}: ")]
+        assert any("carried over" in n for n in notes)
+        assert any("NOT present" in n and "'comments'" in n for n in notes)
 
 
 async def test_policy_set_order_rejects_negative():
