@@ -19,6 +19,7 @@ from threatlocker_mcp.server import build_server, main
 def env(monkeypatch):
     monkeypatch.setenv("THREATLOCKER_API_KEY", "test-key")
     monkeypatch.setenv("THREATLOCKER_ORG_ID", "00000000-0000-0000-0000-000000000000")
+    monkeypatch.setenv("THREATLOCKER_BASE_URL", "https://api.example.test")
     monkeypatch.setattr(config_module, "_config", None)
     yield
     config_module._config = None
