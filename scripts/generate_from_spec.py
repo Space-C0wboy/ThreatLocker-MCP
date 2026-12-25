@@ -424,6 +424,8 @@ CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
 
 # Of those, the ones where leaving out `endDateTime` also needs confirm=true.
 END_DATE_REQUIRED = ("/portalapi/MaintenanceMode/MaintenanceModeEndById", "patch")
+# The one whose end dates sit in the `computerDetailDtos` entries.
+ENTRY_DATES = ("/portalapi/Computer/ComputerEnableProtection", "post")
 
 
 MOVE_ENDPOINT = ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post")
@@ -956,8 +958,9 @@ def generate_tools_module(
                 args.append("        confirm: Confirm = False")
                 gate_note += f" Executing also requires `confirm=true` when {condition}."
                 required = ", end_date_required=True" if (path, method) == END_DATE_REQUIRED else ""
+                entries = ", check_entries=True" if (path, method) == ENTRY_DATES else ""
                 confirm_if_line = (
-                    f"        if may_lower_protection(body_json{required}):\n"
+                    f"        if may_lower_protection(body_json{required}{entries}):\n"
                     f"            require_confirmation(dry_run, confirm, {func_name!r})\n"
                 )
             exclude_none = (path, method) not in SEND_FULL_BODY_OVERRIDES

@@ -579,6 +579,8 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
     ("tool", "body"),
     [
         (RESCAN, {"enableLearning": False}),
+        # only enable protection reads end dates from the entries
+        (RESCAN, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z"})),
         (FINISH, {"computerId": "c", "maintenanceEndDate": from_now(hours=-1).isoformat()}),
         (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),

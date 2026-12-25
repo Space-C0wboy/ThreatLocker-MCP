@@ -280,13 +280,16 @@ def _is_past(value: Any) -> bool:
     return when <= now + _CLOCK_SKEW
 
 
-def may_lower_protection(body: dict[str, Any], *, end_date_required: bool = False) -> bool:
+def may_lower_protection(
+    body: dict[str, Any], *, end_date_required: bool = False, check_entries: bool = False
+) -> bool:
     """Whether a request to end maintenance, rescan or enable protection could start learning
-    or extend a window. Entries in ``computerDetailDtos`` are checked too.
+    or extend a window.
 
     How the API treats these values is unknown, so anything not clearly harmless counts.
     With ``end_date_required``, a body without ``endDateTime`` counts too: a .NET server
-    would likely read it as the unset date.
+    would likely read it as the unset date. With ``check_entries``, the entries in
+    ``computerDetailDtos`` are checked too.
     """
     if end_date_required and not any(key.lower() == "enddatetime" for key in body):
         return True
@@ -296,7 +299,7 @@ def may_lower_protection(body: dict[str, Any], *, end_date_required: bool = Fals
             return True
         if name in _END_DATES and not _is_past(value):
             return True
-        if name == "computerdetaildtos" and isinstance(value, list):
+        if check_entries and name == "computerdetaildtos" and isinstance(value, list):
             if any(isinstance(item, dict) and may_lower_protection(item) for item in value):
                 return True
     return False

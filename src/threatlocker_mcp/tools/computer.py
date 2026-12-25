@@ -129,7 +129,7 @@ def register(mcp: FastMCP) -> None:
         confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        if may_lower_protection(body_json):
+        if may_lower_protection(body_json, check_entries=True):
             require_confirmation(dry_run, confirm, "computer_enable_protection")
         plan = WritePlan(
             tool="computer_enable_protection", organization_id=resolve_target_org(organization_id)
