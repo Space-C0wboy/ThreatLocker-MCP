@@ -1073,12 +1073,16 @@ def main() -> int:
     # Walk chosen ops to find which schemas we need
     schema_seed: list[str] = []
     chosen_ops_by_tag: dict[str, list[tuple[str, str, dict]]] = defaultdict(list)
+    missing = [(p, m) for p, m in CHOSEN_ENDPOINTS if m not in spec["paths"].get(p, {})]
+    if missing:
+        # Stop before writing: a partial run would delete the tools for these endpoints.
+        for path, method in missing:
+            print(f"error: missing endpoint {method.upper()} {path}", file=sys.stderr)
+        print("error: nothing was written", file=sys.stderr)
+        return 1
+
     for path, method in CHOSEN_ENDPOINTS:
-        item = spec["paths"].get(path)
-        if not item or method not in item:
-            print(f"WARNING: missing endpoint {method.upper()} {path}", file=sys.stderr)
-            continue
-        op = item[method]
+        op = spec["paths"][path][method]
         tag = (op.get("tags") or ["Misc"])[0]
         chosen_ops_by_tag[tag].append((path, method, op))
 
