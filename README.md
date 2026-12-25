@@ -34,7 +34,7 @@
 | **Tag** | 3 | Get by ID, dropdown options by org, update |
 | **System Audit** | 2 | Search by parameters, health center |
 | **Computer Groups** | 2 | Get groups with computers, dropdown by org |
-| **Policy** | 7 | Get by ID; **list/filter** by applies-to, application, name, inactive (`policy_list`), **create** (`policy_insert`), **update** name/description/enabled/applies-to/applications/action (`policy_update`), **set order** (`policy_set_order`), **delete** (`policy_delete`), **Deploy Policies** (`policies_deploy`) |
+| **Policy** | 7 | Get by ID; **list/filter** by applies-to, application, name, inactive (`policy_list`; by application, only applies-to and paging apply), **create** (`policy_insert`), **update** name/description/enabled/applies-to/applications/action (`policy_update`), **set order** (`policy_set_order`), **delete** (`policy_delete`), **Deploy Policies** (`policies_deploy`) |
 | **Online Devices** | 1 | Get by parameters |
 | **Reports** | 1 | Get by organization |
 | **Organization** | 1 | `list_organizations` — discover org GUIDs this API key can target |

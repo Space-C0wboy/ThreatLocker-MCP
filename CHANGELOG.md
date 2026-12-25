@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requirements.txt`. CI and releases install from `uv.lock`, so nothing tested the file, and its unmarked `pywin32` pin failed to install outside Windows. To work from a checkout, use `uv sync`.
 
 ### Fixed
+- `policy_list` with `application_id` now returns a note that `search_text`, `include_inactive`, `filter`, `os_type` and `show_all_policies` were not applied, so rows may include disabled or expired policies. Before, they were dropped without a message.
 - `policy_set_order` now notes, for each policy, which fields were carried over and which the read did not return and the server will therefore reset, as `policy_update` does.
 - When a write of several requests (`application_update`, `policy_set_order`) fails partway, the error now lists which requests were completed, which one failed and which were not sent. Before, it showed only the failure, so repeating the call sent the completed requests again.
 - A leading `~` in `THREATLOCKER_AUDIT_LOG` now means your home directory, as the `.env.example` line suggests. Before, the audit lines went to a folder literally named `~` under the current directory.

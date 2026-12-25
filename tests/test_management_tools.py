@@ -847,6 +847,7 @@ async def test_policy_list_by_application_uses_view_endpoint(tools, httpx_mock):
         "appliesToId": GROUP_ID,
     }
     assert result["returned"] == 0
+    assert "were not applied" in result["notes"][0]
 
 
 # ---------------------------------------------------------------------------

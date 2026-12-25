@@ -262,7 +262,9 @@ def register(mcp: FastMCP) -> None:
             "secured. `os_type` (default 1=Windows) applies when no applies_to is given. With "
             "`compact=true` (default) each row is reduced to policyId, name, orderBy, action, "
             "isEnabled, appliesTo, policyLevel (organization/computer_group/computer), lastMatch, "
-            "applications; `compact=false` returns raw rows. Read-only."
+            "applications; `compact=false` returns raw rows. With `application_id`, only "
+            "`applies_to` and paging are applied: `search_text`, `include_inactive`, `filter`, "
+            "`os_type` and `show_all_policies` are not, and `notes` says so. Read-only."
         ),
     )
     async def policy_list(
@@ -317,7 +319,7 @@ def register(mcp: FastMCP) -> None:
         total = None
         if rows:
             total = row_value(rows[0], "totalRows") or row_value(rows[0], "totalCount")
-        return {
+        result = {
             "organization_id": org,
             "endpoint": path,
             "page_number": page_number,
@@ -326,6 +328,13 @@ def register(mcp: FastMCP) -> None:
             "total": total,
             "policies": [_compact_policy(r, org) for r in rows] if compact else (rows or data),
         }
+        if application_id:
+            result["notes"] = [
+                "Listing by application_id applies only applies_to and paging. search_text, "
+                "include_inactive, filter, os_type and show_all_policies were not applied, so "
+                "rows may include disabled or expired policies."
+            ]
+        return result
 
     @mcp.tool(
         name="policy_insert",
