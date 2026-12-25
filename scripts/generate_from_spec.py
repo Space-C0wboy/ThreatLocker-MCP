@@ -364,7 +364,7 @@ HAND_WRITTEN_TOOL_MODULES: frozenset[str] = frozenset(
 # endpoint MUST be added here; tests/test_write_gate.py fails when one is missed.
 WRITE_ENDPOINTS: dict[tuple[str, str], str] = {
     ("/portalapi/Computer/ComputerUpdateForEdit", "patch"): "DESTRUCTIVE",
-    ("/portalapi/Computer/ComputerEnableProtection", "post"): "WRITES",
+    ("/portalapi/Computer/ComputerEnableProtection", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerDisableProtection", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerUpdateMaintenanceMode", "post"): "DESTRUCTIVE",
     ("/portalapi/Computer/ComputerMoveToOtherOrganization", "post"): "DESTRUCTIVE",
@@ -403,6 +403,10 @@ CONFIRM_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
 # Write endpoints that need confirm=true only for some bodies (write_safety.may_lower_protection),
 # with the condition as the tool description states it.
 CONFIRM_IF_ENDPOINTS: dict[tuple[str, str], str] = {
+    (
+        "/portalapi/Computer/ComputerEnableProtection",
+        "post",
+    ): "a `maintenanceEndDate` in `computerDetailDtos` is in the future, unreadable or recent without a time zone",
     ("/portalapi/Computer/ComputerUpdateBaselineRescan", "post"): "`enableLearning` is true",
     (
         "/portalapi/Computer/ComputerUpdateToFinishMaintenanceMode",

@@ -15,8 +15,8 @@ is not listed as read-only lacks the gate. The same three rules apply everywhere
 3. Deploying, deleting, removing rules, approving requests, disabling protection,
    starting or extending maintenance mode and moving a computer to another
    organization additionally require ``confirm=True`` when ``dry_run=False``.
-   Ending maintenance and rescanning need it only for some bodies, see
-   ``may_lower_protection``; changing an application or policy that may be global
+   Ending maintenance, rescanning and enabling protection need it only for some
+   bodies, see ``may_lower_protection``; changing an application or policy that may be global
    needs it too, see ``check_owner``.
 
 Every write that was sent is appended to a local JSON-lines audit file. A line
@@ -268,15 +268,21 @@ def _is_past(value: Any) -> bool:
 
 
 def may_lower_protection(body: dict[str, Any]) -> bool:
-    """Whether a request to end maintenance or rescan could start learning or extend a window.
+    """Whether a request to end maintenance, rescan or enable protection could start learning
+    or extend a window. Entries in ``computerDetailDtos`` are checked too.
 
     How the API treats these values is unknown, so anything not clearly harmless counts.
     """
-    return any(
-        bool(value) if key.lower() == "enablelearning" else not _is_past(value)
-        for key, value in body.items()
-        if key.lower() in ("enablelearning", *_END_DATES)
-    )
+    for key, value in body.items():
+        name = key.lower()
+        if name == "enablelearning" and value:
+            return True
+        if name in _END_DATES and not _is_past(value):
+            return True
+        if name == "computerdetaildtos" and isinstance(value, list):
+            if any(isinstance(item, dict) and may_lower_protection(item) for item in value):
+                return True
+    return False
 
 
 def audit_log_path() -> Path:

@@ -409,11 +409,8 @@ READ_ONLY_TOOLS = {
     "tag_get_by_id",
     "tag_get_dropdown_options_by_organization_id",
 }
-# Writes that only restore protection or claim a request; every other write is destructive.
-NON_DESTRUCTIVE_WRITES = {
-    "approval_request_update_for_take_ownership",
-    "computer_enable_protection",
-}
+# Writes that only claim a request; every other write is destructive.
+NON_DESTRUCTIVE_WRITES = {"approval_request_update_for_take_ownership"}
 
 
 async def test_every_tool_declares_whether_it_writes(mcp):
@@ -496,6 +493,7 @@ NEEDS_CONFIRM = {
     "policy_delete",
 }
 MAY_NEED_CONFIRM = {
+    "computer_enable_protection",
     "computer_update_baseline_rescan",
     "computer_update_to_finish_maintenance_mode",
     "maintenance_mode_end_by_id",
@@ -534,6 +532,11 @@ FINISH, END, RESCAN = (
     "maintenance_mode_end_by_id",
     "computer_update_baseline_rescan",
 )
+ENABLE = "computer_enable_protection"
+
+
+def computers(*entries: dict) -> dict:
+    return {"computerDetailDtos": list(entries)}
 
 
 @pytest.mark.parametrize(
@@ -552,6 +555,9 @@ FINISH, END, RESCAN = (
         (END, {"endDateTime": "20990101"}),  # not a Unix time
         (END, {"endDateTime": "0001-01-01T00:00:00Z"}),  # unset in .NET
         (END, {"endDateTime": "1970-01-01T00:00:00"}),
+        (ENABLE, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z", "maintenanceTypeId": 3})),
+        (ENABLE, computers({"computerId": "c"}, {"MaintenanceEndDate": "2099-01-01T00:00:00Z"})),
+        (ENABLE, {"ComputerDetailDtos": [{"maintenanceEndDate": "2099-01-01T00:00:00Z"}]}),
     ],
 )
 async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
@@ -574,6 +580,8 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
         (END, {"endDateTime": from_now(hours=-13).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"startDateTime": from_now(hours=1).isoformat()}),
+        (ENABLE, computers({"computerId": "c"})),
+        (ENABLE, computers({"maintenanceEndDate": from_now(hours=-1).isoformat()})),
     ],
 )
 async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body):
