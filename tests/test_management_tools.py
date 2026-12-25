@@ -343,6 +343,33 @@ async def test_application_update_preserves_description_and_adds_rule(tools, htt
     }
 
 
+async def test_application_update_partial_failure_lists_progress(tools, httpx_mock):
+    httpx_mock.add_response(method="GET", url=APP_GET_URL, json=_app_payload())
+    httpx_mock.add_response(
+        method="PUT", url=f"{BASE}/portalapi/Application/ApplicationUpdateById", json={}
+    )
+    httpx_mock.add_response(
+        method="POST",
+        url=f"{BASE}/portalapi/ApplicationFile/ApplicationFileInsert",
+        status_code=417,
+        json={"message": "duplicate rule"},
+    )
+    with pytest.raises(Exception) as error:
+        await tools(
+            "application_update",
+            application_id=APP_ID,
+            name="ZZ-MCP-TEST-2",
+            add_rules=[{"sha256": SHA_A}, {"sha256": SHA_B}],
+            organization_id=OTHER_ORG,
+            dry_run=False,
+        )
+    message = str(error.value)
+    assert "Request 2 of 3 failed: HTTP 417: duplicate rule" in message
+    assert re.search(r"Completed: PUT \S+ApplicationUpdateById \(update name", message)
+    assert re.search(r"Failed: POST \S+ApplicationFileInsert", message)
+    assert re.search(r"Not sent: POST \S+ApplicationFileInsert", message)
+
+
 async def test_application_update_remove_requires_confirm(tools, httpx_mock):
     with pytest.raises(write_safety.WriteBlocked, match="confirm=true"):
         await tools(

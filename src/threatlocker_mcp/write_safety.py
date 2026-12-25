@@ -416,25 +416,48 @@ async def send_one(plan: WritePlan, request: PlannedRequest) -> Any:
     return result
 
 
+def _partial_failure(plan: WritePlan, done: int, error: Exception) -> str:
+    """Error text for a plan that stopped at request number ``done`` (counted from 0)."""
+
+    def listed(requests: list[PlannedRequest]) -> str:
+        items = (f"{r.method} {r.path} ({r.purpose}, target {r.target_id})" for r in requests)
+        return "; ".join(items) or "none"
+
+    return redact(
+        f"Request {done + 1} of {len(plan.requests)} failed: {error}\n"
+        f"Completed: {listed(plan.requests[:done])}\n"
+        f"Failed: {listed(plan.requests[done : done + 1])}\n"
+        f"Not sent: {listed(plan.requests[done + 1 :])}\n"
+        "Do not repeat the whole call: the completed requests would be sent again.",
+        get_config().api_key,
+    )
+
+
 async def execute_plan(plan: WritePlan, *, dry_run: bool) -> dict[str, Any]:
     """Either describe the plan (dry run) or send every request in order.
 
-    Requests are sent sequentially; the first failure stops the run and the
-    partial results are included in the raised error's context via the audit
-    log. Callers that need batching semantics (bulk SHA256) implement their own
-    loop on top of :func:`send_one`.
+    Requests are sent sequentially; the first failure stops the run. In a plan of
+    more than one request, the raised error lists which were completed, which one
+    failed and which were not sent. Callers that need batching semantics (bulk
+    SHA256) implement their own loop on top of :func:`send_one`.
     """
     if dry_run:
         return dry_run_result(plan)
     results = []
     for request in plan.requests:
+        try:
+            response = await send_one(plan, request)
+        except Exception as e:
+            if len(plan.requests) == 1:
+                raise
+            raise RuntimeError(_partial_failure(plan, len(results), e)) from e
         results.append(
             {
                 "method": request.method,
                 "path": request.path,
                 "target_id": request.target_id,
                 "purpose": request.purpose or None,
-                "response": await send_one(plan, request),
+                "response": response,
             }
         )
     return {
