@@ -304,7 +304,8 @@ def may_lower_protection(body: dict[str, Any], *, end_date_required: bool = Fals
 
 def audit_log_path() -> Path:
     override = os.getenv(AUDIT_LOG_ENV, "").strip()
-    return Path(override) if override else _DEFAULT_AUDIT_LOG
+    # os.path, not Path.expanduser: that raises on an unknown ~user, and auditing must not.
+    return Path(os.path.expanduser(override)) if override else _DEFAULT_AUDIT_LOG
 
 
 def record_audit(

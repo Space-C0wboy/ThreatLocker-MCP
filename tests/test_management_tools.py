@@ -220,6 +220,13 @@ def test_record_audit_writes_json_line_without_secrets(monkeypatch, tmp_path):
     assert "Authorization" not in json.dumps(line) and "test-key" not in json.dumps(line)
 
 
+def test_audit_log_path_expands_tilde(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
+    monkeypatch.setenv(write_safety.AUDIT_LOG_ENV, "~/logs/audit.jsonl")
+    assert write_safety.audit_log_path() == tmp_path / "logs" / "audit.jsonl"
+
+
 # ---------------------------------------------------------------------------
 # application_insert
 # ---------------------------------------------------------------------------
