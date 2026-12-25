@@ -342,6 +342,9 @@ SEND_FULL_BODY_OVERRIDES: set[tuple[str, str]] = {
     # an opaque HTTP 500. Verified by diffing our failing body against the captured
     # working portal traffic on 2026-05-21.
     ("/portalapi/ApprovalRequest/ApprovalRequestPermitApplication", "post"),
+    # Not live-tested: by analogy with the permit above, and the tool description
+    # tells callers to send `null` for unused companion objects.
+    ("/portalapi/ApprovalRequest/ApprovalRequestPermitStorageApproval", "post"),
 }
 
 

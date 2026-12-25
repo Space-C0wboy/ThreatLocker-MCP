@@ -712,6 +712,13 @@ async def test_body_naming_the_target_org_is_sent(mcp, httpx_mock):
     assert len(httpx_mock.get_requests()) == 1
 
 
+async def test_storage_permit_sends_unused_objects_as_null(mcp):
+    tool = "approval_request_permit_storage_approval"
+    sent = (await mcp.call_tool(tool, {"body": {}})).structured_content["requests"][0]["json"]
+    assert sent["existingStoragePolicy"] is None and sent["newStorageDevice"] is None
+    assert {"existingStoragePolicy", "newStorageDevice"} <= sent.keys()
+
+
 @pytest.mark.parametrize("status", [200, 503])
 async def test_move_shows_its_destination(mcp, httpx_mock, tmp_path, status):
     tool = "computer_move_to_other_organization"
