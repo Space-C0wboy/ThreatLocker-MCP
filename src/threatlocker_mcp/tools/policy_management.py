@@ -21,6 +21,7 @@ from ..management_models import (
     resolve_os_type,
     resolve_policy_action,
     row_value,
+    unexpected_reply,
 )
 from ..write_safety import (
     PlannedRequest,
@@ -146,7 +147,7 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
             value = data.get(key)
             if isinstance(value, list):
                 return [r for r in value if isinstance(r, dict)]
-    return []
+    raise unexpected_reply(data)
 
 
 async def _get_policy(
@@ -210,6 +211,17 @@ def build_policy_update_body(
     return body, carried
 
 
+def _carry_notes(body: dict[str, Any], carried: list[str]) -> list[str]:
+    notes = [f"Fields carried over from PolicyGetById: {carried}."]
+    missing = [f for f in POLICY_UPDATE_FIELDS if f not in body]
+    if missing:
+        notes.append(
+            "Fields NOT present in the GET response and therefore not sent (server resets "
+            f"them): {missing}."
+        )
+    return notes
+
+
 def _compact_policy(row: dict[str, Any], org: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for out_key, candidates in _COMPACT_GROUPS.items():
@@ -251,7 +263,9 @@ def register(mcp: FastMCP) -> None:
             "secured. `os_type` (default 1=Windows) applies when no applies_to is given. With "
             "`compact=true` (default) each row is reduced to policyId, name, orderBy, action, "
             "isEnabled, appliesTo, policyLevel (organization/computer_group/computer), lastMatch, "
-            "applications; `compact=false` returns raw rows. Read-only."
+            "applications; `compact=false` returns raw rows. With `application_id`, only "
+            "`applies_to` and paging are applied: `search_text`, `include_inactive`, `filter`, "
+            "`os_type` and `show_all_policies` are not, and `notes` says so. Read-only."
         ),
     )
     async def policy_list(
@@ -306,7 +320,7 @@ def register(mcp: FastMCP) -> None:
         total = None
         if rows:
             total = row_value(rows[0], "totalRows") or row_value(rows[0], "totalCount")
-        return {
+        result = {
             "organization_id": org,
             "endpoint": path,
             "page_number": page_number,
@@ -315,6 +329,13 @@ def register(mcp: FastMCP) -> None:
             "total": total,
             "policies": [_compact_policy(r, org) for r in rows] if compact else (rows or data),
         }
+        if application_id:
+            result["notes"] = [
+                "Listing by application_id applies only applies_to and paging. search_text, "
+                "include_inactive, filter, os_type and show_all_policies were not applied, so "
+                "rows may include disabled or expired policies."
+            ]
+        return result
 
     @mcp.tool(
         name="policy_insert",
@@ -439,13 +460,7 @@ def register(mcp: FastMCP) -> None:
                 + ", ".join(k for k, v in changes.items() if v is not None),
             )
         )
-        plan.notes.append(f"Fields carried over from PolicyGetById: {carried}.")
-        missing = [f for f in POLICY_UPDATE_FIELDS if f not in body]
-        if missing:
-            plan.notes.append(
-                f"Fields NOT present in the GET response and therefore not sent (server resets "
-                f"them): {missing}."
-            )
+        plan.notes.extend(_carry_notes(body, carried))
         plan.notes.append("Policies take effect only after policies_deploy.")
         return await execute_plan(plan, dry_run=dry_run)
 
@@ -456,7 +471,8 @@ def register(mcp: FastMCP) -> None:
             "Set the order number (orderBy) for one or more policies. Lower numbers are evaluated "
             "first regardless of applies-to level; negatives are not allowed. Implemented as a "
             "read-modify-write per policy (GET Policy/PolicyGetById → PUT Policy/PolicyUpdateById "
-            "with the new orderBy and every other field preserved). Run policies_deploy afterwards. "
+            "with the new orderBy and the other settings carried over; the notes list, per policy, any "
+            "field the read did not return, which the server resets). Run policies_deploy afterwards. "
             "A policy that may be global (all-zero organization id) needs `confirm=true`. "
             "`dry_run` defaults to TRUE. Writes target the configured default org unless "
             "`organization_id` is given explicitly."
@@ -475,8 +491,9 @@ def register(mcp: FastMCP) -> None:
             current = await _get_policy(
                 client, change.policy_id, plan, dry_run=dry_run, confirm=confirm
             )
-            body, _carried = build_policy_update_body(current, {"orderBy": change.order_by})
+            body, carried = build_policy_update_body(current, {"orderBy": change.order_by})
             body["policyId"] = change.policy_id
+            plan.notes.extend(f"{change.policy_id}: {n}" for n in _carry_notes(body, carried))
             plan.add(
                 PlannedRequest(
                     "PUT",

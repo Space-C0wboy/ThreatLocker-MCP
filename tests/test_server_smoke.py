@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import fastmcp
 import httpx
@@ -19,6 +21,7 @@ from threatlocker_mcp.server import build_server, main
 def env(monkeypatch):
     monkeypatch.setenv("THREATLOCKER_API_KEY", "test-key")
     monkeypatch.setenv("THREATLOCKER_ORG_ID", "00000000-0000-0000-0000-000000000000")
+    monkeypatch.setenv("THREATLOCKER_BASE_URL", "https://api.example.test")
     monkeypatch.setattr(config_module, "_config", None)
     yield
     config_module._config = None
@@ -29,6 +32,27 @@ async def test_build_server_registers_tools(env):
     tools = {t.name: t for t in await mcp.list_tools()}
     assert "list_organizations" in tools
     assert len(tools) >= 13  # one module per area under tools/; each adds at least one
+
+
+def test_generator_writes_nothing_when_an_endpoint_is_missing(tmp_path):
+    # A copy, because the script writes next to its own location.
+    script = tmp_path / "scripts" / "generate_from_spec.py"
+    script.parent.mkdir()
+    shutil.copy(Path(__file__).parent.parent / "scripts" / script.name, script)
+    tools = tmp_path / "src" / "threatlocker_mcp" / "tools"
+    tools.mkdir(parents=True)
+    (tools / "computer.py").write_text("kept")
+    spec = tmp_path / "spec.json"
+    spec.write_text('{"paths": {}, "components": {"schemas": {}}}')
+
+    result = subprocess.run(
+        [sys.executable, str(script), str(spec)], capture_output=True, text=True
+    )
+
+    assert result.returncode == 1
+    assert "missing endpoint" in result.stderr
+    assert (tools / "computer.py").read_text() == "kept"
+    assert not (tools.parent / "models.py").exists()
 
 
 def test_missing_api_key_fails_early(monkeypatch):

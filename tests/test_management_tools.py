@@ -220,6 +220,13 @@ def test_record_audit_writes_json_line_without_secrets(monkeypatch, tmp_path):
     assert "Authorization" not in json.dumps(line) and "test-key" not in json.dumps(line)
 
 
+def test_audit_log_path_expands_tilde(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
+    monkeypatch.setenv(write_safety.AUDIT_LOG_ENV, "~/logs/audit.jsonl")
+    assert write_safety.audit_log_path() == tmp_path / "logs" / "audit.jsonl"
+
+
 # ---------------------------------------------------------------------------
 # application_insert
 # ---------------------------------------------------------------------------
@@ -334,6 +341,33 @@ async def test_application_update_preserves_description_and_adds_rule(tools, htt
         "hash": SHA_A,
         "isHashOnly": True,
     }
+
+
+async def test_application_update_partial_failure_lists_progress(tools, httpx_mock):
+    httpx_mock.add_response(method="GET", url=APP_GET_URL, json=_app_payload())
+    httpx_mock.add_response(
+        method="PUT", url=f"{BASE}/portalapi/Application/ApplicationUpdateById", json={}
+    )
+    httpx_mock.add_response(
+        method="POST",
+        url=f"{BASE}/portalapi/ApplicationFile/ApplicationFileInsert",
+        status_code=417,
+        json={"message": "duplicate rule"},
+    )
+    with pytest.raises(Exception) as error:
+        await tools(
+            "application_update",
+            application_id=APP_ID,
+            name="ZZ-MCP-TEST-2",
+            add_rules=[{"sha256": SHA_A}, {"sha256": SHA_B}],
+            organization_id=OTHER_ORG,
+            dry_run=False,
+        )
+    message = str(error.value)
+    assert "Request 2 of 3 failed: HTTP 417: duplicate rule" in message
+    assert re.search(r"Completed: PUT \S+ApplicationUpdateById \(update name", message)
+    assert re.search(r"Failed: POST \S+ApplicationFileInsert", message)
+    assert re.search(r"Not sent: POST \S+ApplicationFileInsert", message)
 
 
 async def test_application_update_remove_requires_confirm(tools, httpx_mock):
@@ -660,6 +694,10 @@ async def test_policy_set_order_updates_each_policy(tools, httpx_mock):
     puts = [sent_json(r) for r in httpx_mock.get_requests(method="PUT")]
     assert [(p["policyId"], p["orderBy"]) for p in puts] == [(POLICY_ID, 1), (other, 2)]
     assert all(p["name"] == "ZZ-MCP-TEST policy" for p in puts)  # everything else preserved
+    for policy_id in (POLICY_ID, other):
+        notes = [n for n in result["notes"] if n.startswith(f"{policy_id}: ")]
+        assert any("carried over" in n for n in notes)
+        assert any("NOT present" in n and "'comments'" in n for n in notes)
 
 
 async def test_policy_set_order_rejects_negative():
@@ -809,6 +847,7 @@ async def test_policy_list_by_application_uses_view_endpoint(tools, httpx_mock):
         "appliesToId": GROUP_ID,
     }
     assert result["returned"] == 0
+    assert "were not applied" in result["notes"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -915,6 +954,37 @@ async def test_action_log_search_client_side_folder_aggregate(tools, httpx_mock,
     ]
 
 
+@pytest.mark.parametrize(
+    ("page", "count", "total", "truncated"),
+    [
+        (4, 3, "3", True),  # rows cut from a short last page
+        (2, 2, "2", False),  # full page, but the total says that was all
+        (2, 2, "3", True),
+        (2, 2, None, True),  # no total: a full page may have more behind it
+        (2, 1, None, False),
+    ],
+)
+async def test_action_log_search_client_truncated(
+    tools, httpx_mock, monkeypatch, page, count, total, truncated
+):
+    monkeypatch.setattr(action_log_analytics, "CLIENT_PAGE_SIZE", page)
+    httpx_mock.add_response(
+        method="POST",
+        url=AL_URL,
+        headers={"totalItems": total} if total else {},
+        json=[{"fullPath": "C:\\x\\a.exe"}] * count,
+    )
+    result = await tools(
+        "action_log_search",
+        start_date="2026-11-01T00:00:00Z",
+        end_date="2026-11-08T00:00:00Z",
+        aggregate_by=["fullPathFolder"],
+        max_rows=2,
+    )
+    assert result["truncated"] is truncated
+    assert result["rows_scanned"] == min(count, 2)
+
+
 @pytest.mark.parametrize("mode", ["server", "client"])
 @pytest.mark.parametrize(
     ("name", "column", "value"),
@@ -966,3 +1036,14 @@ def test_resolve_aggregates_modes():
         action_log_analytics.resolve_aggregates(["nope"], "auto")
     with pytest.raises(ValueError):
         action_log_analytics.resolve_aggregates(["fullPathFolder"], "server")
+
+
+@pytest.mark.parametrize(
+    "module", [policy_management, application_management, action_log_analytics]
+)
+def test_as_rows_tells_an_unknown_reply_from_an_empty_one(module):
+    for empty in ([], {"data": []}, {"_empty_response": True, "_status_code": 200}):
+        assert module._as_rows(empty) == []
+    for unknown in ("<html>Sign in</html>", {"message": "nope"}):
+        with pytest.raises(ValueError, match="Unexpected reply"):
+            module._as_rows(unknown)

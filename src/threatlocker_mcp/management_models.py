@@ -344,6 +344,14 @@ def pick_fields(row: dict[str, Any], fields: list[str]) -> dict[str, Any]:
     return out
 
 
+def unexpected_reply(data: Any) -> ValueError:
+    """For a 200 reply that holds no list of rows, such as a proxy's HTML page."""
+    return ValueError(
+        "Unexpected reply from the API: expected a list of rows, so this is not an empty "
+        f"result. The reply starts: {str(data)[:200]!r}"
+    )
+
+
 def row_value(row: dict[str, Any], key: str) -> Any:
     """Case-insensitive single-key lookup."""
     if key in row:

@@ -22,7 +22,7 @@ from ..write_safety import (
     resolve_target_org,
     target_ids,
 )
-from ._params import DESTRUCTIVE, READ_ONLY, WRITES, Confirm, DryRun, WriteOrgId
+from ._params import DESTRUCTIVE, READ_ONLY, Confirm, DryRun, WriteOrgId
 
 
 def register(mcp: FastMCP) -> None:
@@ -119,15 +119,18 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="computer_enable_protection",
-        description="Computer Enable Protection. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute.",
-        annotations=WRITES,
+        description="Computer Enable Protection. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when a `maintenanceEndDate` in `computerDetailDtos` is in the future, unreadable or recent without a time zone.",
+        annotations=DESTRUCTIVE,
     )
     async def computer_enable_protection(
         body: Annotated[models.ComputerEnableProtectionDto, Field(description="Request body.")],
         organization_id: WriteOrgId = None,
         dry_run: DryRun = True,
+        confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
+        if may_lower_protection(body_json, check_entries=True):
+            require_confirmation(dry_run, confirm, "computer_enable_protection")
         plan = WritePlan(
             tool="computer_enable_protection", organization_id=resolve_target_org(organization_id)
         )

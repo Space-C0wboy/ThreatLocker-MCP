@@ -409,11 +409,8 @@ READ_ONLY_TOOLS = {
     "tag_get_by_id",
     "tag_get_dropdown_options_by_organization_id",
 }
-# Writes that only restore protection or claim a request; every other write is destructive.
-NON_DESTRUCTIVE_WRITES = {
-    "approval_request_update_for_take_ownership",
-    "computer_enable_protection",
-}
+# Writes that only claim a request; every other write is destructive.
+NON_DESTRUCTIVE_WRITES = {"approval_request_update_for_take_ownership"}
 
 
 async def test_every_tool_declares_whether_it_writes(mcp):
@@ -490,12 +487,14 @@ NEEDS_CONFIRM = {
     "computer_disable_protection",
     "computer_move_to_other_organization",
     "computer_update_maintenance_mode",
+    "maintenance_mode_end_by_id",  # the body below has no endDateTime
     "maintenance_mode_insert",
     "maintenance_mode_update_end_date_time_for_specific_date",
     "policies_deploy",
     "policy_delete",
 }
 MAY_NEED_CONFIRM = {
+    "computer_enable_protection",
     "computer_update_baseline_rescan",
     "computer_update_to_finish_maintenance_mode",
     "maintenance_mode_end_by_id",
@@ -534,6 +533,11 @@ FINISH, END, RESCAN = (
     "maintenance_mode_end_by_id",
     "computer_update_baseline_rescan",
 )
+ENABLE = "computer_enable_protection"
+
+
+def computers(*entries: dict) -> dict:
+    return {"computerDetailDtos": list(entries)}
 
 
 @pytest.mark.parametrize(
@@ -547,11 +551,17 @@ FINISH, END, RESCAN = (
         (END, {"endDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": from_now(hours=-11).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"maintenanceModeId": "m"}),  # no end date
+        (END, {"endDateTime": None}),
+        (END, {"startDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": "tomorrow"}),
         (END, {"endDateTime": ""}),
         (END, {"endDateTime": "20990101"}),  # not a Unix time
         (END, {"endDateTime": "0001-01-01T00:00:00Z"}),  # unset in .NET
         (END, {"endDateTime": "1970-01-01T00:00:00"}),
+        (ENABLE, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z", "maintenanceTypeId": 3})),
+        (ENABLE, computers({"computerId": "c"}, {"MaintenanceEndDate": "2099-01-01T00:00:00Z"})),
+        (ENABLE, {"ComputerDetailDtos": [{"maintenanceEndDate": "2099-01-01T00:00:00Z"}]}),
     ],
 )
 async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
@@ -569,11 +579,15 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
     ("tool", "body"),
     [
         (RESCAN, {"enableLearning": False}),
+        # only enable protection reads end dates from the entries
+        (RESCAN, computers({"maintenanceEndDate": "2099-01-01T00:00:00Z"})),
         (FINISH, {"computerId": "c", "maintenanceEndDate": from_now(hours=-1).isoformat()}),
         (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
         (END, {"endDateTime": from_now(hours=-13).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
-        (END, {"startDateTime": from_now(hours=1).isoformat()}),
+        (END, {"EndDateTime": from_now(hours=-1).isoformat()}),  # API ignores key case
+        (ENABLE, computers({"computerId": "c"})),
+        (ENABLE, computers({"maintenanceEndDate": from_now(hours=-1).isoformat()})),
     ],
 )
 async def test_plain_end_or_rescan_needs_no_confirm(mcp, httpx_mock, tool, body):
@@ -634,6 +648,13 @@ async def test_audit_names_nested_targets(mcp):
     assert dry.structured_content["requests"][0]["target_id"] == "r-1,c-1"
     # Nulls survive: the permit endpoint rejects a body with them stripped.
     assert dry.structured_content["requests"][0]["json"]["policyExpirationDate"] is None
+    body = {
+        "allowedApprovalRequestDtos": [{"approvalRequestId": "r-2"}],
+        "deniedApprovalRequestDtos": [{"ApprovalRequestID": "r-3", "ComputerId": "c-3"}],
+    }
+    for tool in ("approval_request_update_for_reject", "approval_request_update_for_ignore"):
+        dry = await mcp.call_tool(tool, {"body": body})
+        assert dry.structured_content["requests"][0]["target_id"] == "r-2,r-3,c-3"
 
 
 # --- organization ids inside the body -----------------------------------------------
@@ -691,6 +712,13 @@ async def test_body_naming_the_target_org_is_sent(mcp, httpx_mock):
     body = {"computerDetailDtos": [{"organizationId": ORG.upper()}, {"organizationId": UNSET_ORG}]}
     await mcp.call_tool("computer_enable_protection", {"body": body, "dry_run": False})
     assert len(httpx_mock.get_requests()) == 1
+
+
+async def test_storage_permit_sends_unused_objects_as_null(mcp):
+    tool = "approval_request_permit_storage_approval"
+    sent = (await mcp.call_tool(tool, {"body": {}})).structured_content["requests"][0]["json"]
+    assert sent["existingStoragePolicy"] is None and sent["newStorageDevice"] is None
+    assert {"existingStoragePolicy", "newStorageDevice"} <= sent.keys()
 
 
 @pytest.mark.parametrize("status", [200, 503])

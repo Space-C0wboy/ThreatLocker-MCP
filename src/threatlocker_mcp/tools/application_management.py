@@ -20,6 +20,7 @@ from ..management_models import (
     normalize_sha256_list,
     resolve_os_type,
     row_value,
+    unexpected_reply,
 )
 from ..write_safety import (
     PlannedRequest,
@@ -71,7 +72,7 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
             value = data.get(key)
             if isinstance(value, list):
                 return [r for r in value if isinstance(r, dict)]
-    return []
+    raise unexpected_reply(data)
 
 
 async def _get_application(

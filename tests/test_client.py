@@ -488,6 +488,16 @@ def test_config_rejects_invalid_base_url(monkeypatch):
         Config.from_env()
 
 
+def test_config_requires_base_url(monkeypatch):
+    monkeypatch.setenv("THREATLOCKER_API_KEY", "some-key")
+    monkeypatch.setenv("THREATLOCKER_ORG_ID", "some-org")
+    monkeypatch.delenv("THREATLOCKER_BASE_URL", raising=False)
+    from threatlocker_mcp.config import Config, ConfigError
+
+    with pytest.raises(ConfigError, match="THREATLOCKER_BASE_URL is required"):
+        Config.from_env()
+
+
 def test_config_rejects_non_numeric_timeout(monkeypatch):
     monkeypatch.setenv("THREATLOCKER_API_KEY", "some-key")
     monkeypatch.setenv("THREATLOCKER_ORG_ID", "some-org")

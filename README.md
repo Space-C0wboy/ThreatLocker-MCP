@@ -34,7 +34,7 @@
 | **Tag** | 3 | Get by ID, dropdown options by org, update |
 | **System Audit** | 2 | Search by parameters, health center |
 | **Computer Groups** | 2 | Get groups with computers, dropdown by org |
-| **Policy** | 7 | Get by ID; **list/filter** by applies-to, application, name, inactive (`policy_list`), **create** (`policy_insert`), **update** name/description/enabled/applies-to/applications/action (`policy_update`), **set order** (`policy_set_order`), **delete** (`policy_delete`), **Deploy Policies** (`policies_deploy`) |
+| **Policy** | 7 | Get by ID; **list/filter** by applies-to, application, name, inactive (`policy_list`; by application, only applies-to and paging apply), **create** (`policy_insert`), **update** name/description/enabled/applies-to/applications/action (`policy_update`), **set order** (`policy_set_order`), **delete** (`policy_delete`), **Deploy Policies** (`policies_deploy`) |
 | **Online Devices** | 1 | Get by parameters |
 | **Reports** | 1 | Get by organization |
 | **Organization** | 1 | `list_organizations` — discover org GUIDs this API key can target |
@@ -51,7 +51,7 @@ Every tool that changes something in ThreatLocker follows the same rules:
 |------|-----------|
 | **`dry_run` defaults to `true`** | The tool returns the exact request(s) it would send (method, path, body) plus the target org, and sends nothing. Pass `dry_run=false` to execute. |
 | **Explicit org for anything but the default** | Writes go to `THREATLOCKER_ORG_ID` unless `organization_id` is given. Write tools do not accept `override_organization_id`; there is no silent fallback to another org. A body whose own `organizationId` (including the one on each computer or approval request) differs from the target is refused. Other org ids in it, such as a move's `targetOrganizationId`, are not refused, only listed as `other_organizations` in the dry run and audit log; a move without a `targetOrganizationId`, or with one that is all zeros or not a GUID, is refused. If the API returns an application or policy with an all-zero organization id, the result carries a warning that it may be global, and changing it with `dry_run=false` needs `confirm=true`. If it comes back with no organization id at all, the result notes that its owner could not be checked. |
-| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. So do `computer_disable_protection`, `computer_update_maintenance_mode`, `computer_move_to_other_organization`, `approval_request_permit_application`, `approval_request_permit_storage_approval`, `maintenance_mode_insert` and `maintenance_mode_update_end_date_time_for_specific_date`. `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and every `application_update` need it when the application or policy comes back with an all-zero organization id. Three more need it only for some bodies: `computer_update_baseline_rescan` with `enableLearning` true, and `computer_update_to_finish_maintenance_mode` and `maintenance_mode_end_by_id` when an end date is more than five minutes in the future or cannot be read (a date without a time zone also needs it unless it is more than 12 hours past). This is a cautious choice: how the API treats those values is not documented. |
+| **`confirm=true` for destructive calls** | `policies_deploy`, `policy_delete`, `application_delete`, and any `application_update` that removes rules refuse to run with `dry_run=false` unless `confirm=true` is also passed. So do `computer_disable_protection`, `computer_update_maintenance_mode`, `computer_move_to_other_organization`, `approval_request_permit_application`, `approval_request_permit_storage_approval`, `maintenance_mode_insert` and `maintenance_mode_update_end_date_time_for_specific_date`. `policy_update`, `policy_set_order`, `application_add_sha256_bulk` and every `application_update` need it when the application or policy comes back with an all-zero organization id. Four more need it only for some bodies: `computer_update_baseline_rescan` with `enableLearning` true, and `computer_enable_protection`, `computer_update_to_finish_maintenance_mode` and `maintenance_mode_end_by_id` when an end date is more than five minutes in the future or cannot be read (a date without a time zone also needs it unless it is more than 12 hours past). `maintenance_mode_end_by_id` also needs it when `endDateTime` is left out or null. This is a cautious choice: how the API treats those values is not documented. |
 | **Read-modify-write** | `policy_update` / `policy_set_order` read the policy first and resend every existing setting (the API resets omitted fields); `application_update` reads the app so an omitted description is preserved. The dry run shows exactly what was carried over. |
 | **Local audit log** | Each write that was sent appends a JSON line (timestamp, tool, org, target id, method, path, outcome, detail) to `THREATLOCKER_AUDIT_LOG` (default `~/.threatlocker-mcp/audit.jsonl`). Outcome `unknown` means the change may have been applied: check the portal. `detail` is a short label, which can include an object name, or the API's short error text. Headers and whole request bodies are not stored. If the file cannot be written, the server logs a warning and the write still goes out. |
 
@@ -98,7 +98,7 @@ export THREATLOCKER_BASE_URL="https://portalapi.h.threatlocker.com"
 | `MCP_HTTP_HOST` | — | `127.0.0.1` | Bind host for the HTTP transport |
 | `MCP_HTTP_PORT` | — | `8765` | Bind port for the HTTP transport |
 
-**Keep all settings in one place.** When `THREATLOCKER_API_KEY` is already set in the environment, the `.env` file is skipped whole. A `THREATLOCKER_ORG_ID` that is only in the file then stops the server with an error, but a `THREATLOCKER_BASE_URL` that is only in the file is not read, and the server falls back to `https://portalapi.g.threatlocker.com` without a warning.
+**Keep all settings in one place.** When `THREATLOCKER_API_KEY` is already set in the environment, the `.env` file is skipped whole. A `THREATLOCKER_ORG_ID` or `THREATLOCKER_BASE_URL` that is only in the file is then not read, and the server stops with an error.
 
 ### Run
 
@@ -146,7 +146,7 @@ Fully quit Claude Desktop (tray icon → **Quit** on Windows; **⌘Q** on macOS)
 #### Pinning to a specific version
 
 ```json
-"args": ["threatlocker-mcp@0.2.1"]
+"args": ["threatlocker-mcp@0.4.0"]
 ```
 
 #### Forcing a refresh

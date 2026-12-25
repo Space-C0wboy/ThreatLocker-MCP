@@ -311,7 +311,7 @@ def register(mcp: FastMCP) -> None:
         confirm: Confirm = False,
     ) -> Any:
         require_confirmation(dry_run, confirm, "approval_request_permit_storage_approval")
-        body_json = body.model_dump(by_alias=True, exclude_none=True)
+        body_json = body.model_dump(by_alias=True, exclude_none=False)
         plan = WritePlan(
             tool="approval_request_permit_storage_approval",
             organization_id=resolve_target_org(organization_id),
