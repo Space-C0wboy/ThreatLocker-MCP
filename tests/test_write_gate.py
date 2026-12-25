@@ -487,6 +487,7 @@ NEEDS_CONFIRM = {
     "computer_disable_protection",
     "computer_move_to_other_organization",
     "computer_update_maintenance_mode",
+    "maintenance_mode_end_by_id",  # the body below has no endDateTime
     "maintenance_mode_insert",
     "maintenance_mode_update_end_date_time_for_specific_date",
     "policies_deploy",
@@ -550,6 +551,9 @@ def computers(*entries: dict) -> dict:
         (END, {"endDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": from_now(hours=-11).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
         (END, {"endDateTime": from_now(hours=1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
+        (END, {"maintenanceModeId": "m"}),  # no end date
+        (END, {"endDateTime": None}),
+        (END, {"startDateTime": from_now(hours=1).isoformat()}),
         (END, {"endDateTime": "tomorrow"}),
         (END, {"endDateTime": ""}),
         (END, {"endDateTime": "20990101"}),  # not a Unix time
@@ -579,7 +583,7 @@ async def test_ending_or_rescanning_needs_confirm_if_it_could_lower_protection(
         (END, {"endDateTime": from_now(minutes=2).isoformat()}),  # clock skew
         (END, {"endDateTime": from_now(hours=-1).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")}),
         (END, {"endDateTime": from_now(hours=-13).strftime("%Y-%m-%dT%H:%M:%S")}),  # no zone
-        (END, {"startDateTime": from_now(hours=1).isoformat()}),
+        (END, {"EndDateTime": from_now(hours=-1).isoformat()}),  # API ignores key case
         (ENABLE, computers({"computerId": "c"})),
         (ENABLE, computers({"maintenanceEndDate": from_now(hours=-1).isoformat()})),
     ],

@@ -87,7 +87,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="maintenance_mode_end_by_id",
-        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `endDateTime` is in the future, unreadable or recent without a time zone.",
+        description="End Maintenance Schedule. `dry_run` defaults to TRUE and returns the exact request without sending it; pass dry_run=false to execute. Executing also requires `confirm=true` when `endDateTime` is missing, null, in the future, unreadable or recent without a time zone.",
         annotations=DESTRUCTIVE,
     )
     async def maintenance_mode_end_by_id(
@@ -97,7 +97,7 @@ def register(mcp: FastMCP) -> None:
         confirm: Confirm = False,
     ) -> Any:
         body_json = body.model_dump(by_alias=True, exclude_none=True)
-        if may_lower_protection(body_json):
+        if may_lower_protection(body_json, end_date_required=True):
             require_confirmation(dry_run, confirm, "maintenance_mode_end_by_id")
         plan = WritePlan(
             tool="maintenance_mode_end_by_id", organization_id=resolve_target_org(organization_id)
