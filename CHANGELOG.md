@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
 ### Changed (breaking)
 - Python 3.11 or newer is now required. Python 3.10 is no longer supported, because the fixes for the `dnspython` alerts GHSA-vvf4-9x63-8xvv and GHSA-45c3-73f7-pv4m need a release that does not support it. If you are on 3.10, install Python 3.11 or newer, or stay on an earlier version of this server, which does not get these fixes.
 - `tag_update` now requires `active` and `tagType`, and `computer_update_for_edit` requires `useProxyServer`. Before, leaving them out sent `false` / `0`, which could switch off a tag or a computer's proxy during an unrelated edit. Read the current values with `tag_get_by_id` / `computer_get_for_edit_by_id` and pass them.
@@ -25,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a write of several requests (`application_update`, `policy_set_order`) fails partway, the error now lists which requests were completed, which one failed and which were not sent. Before, it showed only the failure, so repeating the call sent the completed requests again.
 - A leading `~` in `THREATLOCKER_AUDIT_LOG` now means your home directory, as the `.env.example` line suggests. Before, the audit lines went to a folder literally named `~` under the current directory.
 - Client-side `aggregate_by` in `action_log_search` now reports `truncated: true` when `max_rows` cut rows from the last page, and `false` when the total shows every match was scanned. Before, both could be wrong.
-- The README example for pinning a version now pins 0.4.0. It showed 0.2.1, where the 16 generated write tools send at once, without a dry run.
+- The README example for pinning a version now pins 0.5.0. It showed 0.2.1, where the 16 generated write tools send at once, without a dry run.
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
 - `action_log_search` with `aggregate_by` `sha256`, `fileSize` or `eventTime` now reads the column the API documents (`sha256Hash`, `size`, `dateTime`) instead of returning counts with a null value. When no returned row has the requested column, it now stops with an error that lists the columns that came back.
 - The dry run and audit line now name the targets listed in `allowedApprovalRequestDtos` and `deniedApprovalRequestDtos`, and match id keys in any case. Before, such a reject or ignore was audited with `target_id: null`.
