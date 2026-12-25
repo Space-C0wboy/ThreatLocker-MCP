@@ -63,6 +63,8 @@ A rule for `application_insert` / `application_update` is a list of conditions, 
 
 ### Install
 
+Needs Python 3.11 or newer.
+
 #### Using uv (recommended)
 
 ```bash

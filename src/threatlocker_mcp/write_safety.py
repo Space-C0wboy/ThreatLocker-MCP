@@ -35,7 +35,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -261,9 +261,9 @@ def _is_past(value: Any) -> bool:
         return False
     if when.year < 2000:  # an unset .NET or Unix date, which may mean "no end"
         return False
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if when.tzinfo is None:
-        return when.replace(tzinfo=timezone.utc) < now - timedelta(hours=12)
+        return when.replace(tzinfo=UTC) < now - timedelta(hours=12)
     return when <= now + _CLOCK_SKEW
 
 
@@ -302,7 +302,7 @@ def record_audit(
         return text if len(text) <= limit else text[:limit] + "..."
 
     record = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "tool": tool,
         "organization_id": organization_id,
         "method": method,
