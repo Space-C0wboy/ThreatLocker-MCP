@@ -146,7 +146,7 @@ Fully quit Claude Desktop (tray icon → **Quit** on Windows; **⌘Q** on macOS)
 #### Pinning to a specific version
 
 ```json
-"args": ["threatlocker-mcp@0.4.0"]
+"args": ["threatlocker-mcp@0.5.0"]
 ```
 
 #### Forcing a refresh
