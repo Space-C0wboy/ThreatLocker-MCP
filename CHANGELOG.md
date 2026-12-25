@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tag_update` now requires `active` and `tagType`, and `computer_update_for_edit` requires `useProxyServer`. Before, leaving them out sent `false` / `0`, which could switch off a tag or a computer's proxy during an unrelated edit. Read the current values with `tag_get_by_id` / `computer_get_for_edit_by_id` and pass them.
 - The server reads `.env` only from the directory it is started in, and only when `THREATLOCKER_API_KEY` is not already set in the environment. Before, it searched upward from the installed package, so a `.env` above the virtual environment or source checkout was found from any directory, and could be combined with a key from the environment. Start the server in the folder that holds the `.env`, and keep all settings in one place. If the key is in the environment and `THREATLOCKER_BASE_URL` is only in the `.env`, the file is skipped, the server falls back to `https://portalapi.g.threatlocker.com` without a warning, and the key is sent to that instance.
 
+### Removed
+- `requirements.txt`. CI and releases install from `uv.lock`, so nothing tested the file, and its unmarked `pywin32` pin failed to install outside Windows. To work from a checkout, use `uv sync`.
+
 ### Fixed
 - A `.env` file in the launch directory is now loaded when the package is installed with `uv tool install`, `uvx` or `pip`, as the README says. Before, it was ignored and the server stopped with "THREATLOCKER_API_KEY is required".
 - `action_log_search` with `aggregate_by` `sha256`, `fileSize` or `eventTime` now reads the column the API documents (`sha256Hash`, `size`, `dateTime`) instead of returning counts with a null value. When no returned row has the requested column, it now stops with an error that lists the columns that came back.
