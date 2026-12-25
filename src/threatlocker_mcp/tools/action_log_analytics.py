@@ -32,6 +32,7 @@ from ..management_models import (
     folder_of,
     pick_fields,
     row_value,
+    unexpected_reply,
 )
 from ._params import READ_ONLY, OverrideOrgId, ReadOrgId
 
@@ -57,7 +58,7 @@ def _as_rows(data: Any) -> list[dict[str, Any]]:
             value = data.get(key)
             if isinstance(value, list):
                 return [r for r in value if isinstance(r, dict)]
-    return []
+    raise unexpected_reply(data)
 
 
 def _paging_from_headers(headers: dict[str, str]) -> dict[str, int | None]:

@@ -1036,3 +1036,14 @@ def test_resolve_aggregates_modes():
         action_log_analytics.resolve_aggregates(["nope"], "auto")
     with pytest.raises(ValueError):
         action_log_analytics.resolve_aggregates(["fullPathFolder"], "server")
+
+
+@pytest.mark.parametrize(
+    "module", [policy_management, application_management, action_log_analytics]
+)
+def test_as_rows_tells_an_unknown_reply_from_an_empty_one(module):
+    for empty in ([], {"data": []}, {"_empty_response": True, "_status_code": 200}):
+        assert module._as_rows(empty) == []
+    for unknown in ("<html>Sign in</html>", {"message": "nope"}):
+        with pytest.raises(ValueError, match="Unexpected reply"):
+            module._as_rows(unknown)

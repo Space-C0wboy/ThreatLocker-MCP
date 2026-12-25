@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requirements.txt`. CI and releases install from `uv.lock`, so nothing tested the file, and its unmarked `pywin32` pin failed to install outside Windows. To work from a checkout, use `uv sync`.
 
 ### Fixed
+- `policy_list`, `application_files_list`, `action_log_search`, `application_add_sha256_bulk` and `application_update` now stop with an error when the API answers with something that holds no list of rows, such as a proxy's HTML page. Before, it was counted as an empty result, so hashes could be planned again as new.
 - `policy_list` with `application_id` now returns a note that `search_text`, `include_inactive`, `filter`, `os_type` and `show_all_policies` were not applied, so rows may include disabled or expired policies. Before, they were dropped without a message.
 - `policy_set_order` now notes, for each policy, which fields were carried over and which the read did not return and the server will therefore reset, as `policy_update` does.
 - When a write of several requests (`application_update`, `policy_set_order`) fails partway, the error now lists which requests were completed, which one failed and which were not sent. Before, it showed only the failure, so repeating the call sent the completed requests again.
